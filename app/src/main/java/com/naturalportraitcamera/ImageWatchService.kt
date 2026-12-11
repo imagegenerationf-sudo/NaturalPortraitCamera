@@ -134,7 +134,7 @@ class ImageWatchService : Service() {
         NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_menu_camera)
             .setContentTitle("Natural Portrait Camera")
-            .setContentText("নতুন ছবি পেলেই ৩:৪ কপি সেভ করা হবে")
+            .setContentText("নতুন ছবি তুললে নোটিফিকেশনে 3:4 Save বাটন আসবে")
             .setOngoing(true)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .setPriority(NotificationCompat.PRIORITY_LOW)

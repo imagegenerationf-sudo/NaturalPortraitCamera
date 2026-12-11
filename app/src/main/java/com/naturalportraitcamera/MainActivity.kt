@@ -96,7 +96,7 @@ class MainActivity : ComponentActivity() {
                     Spacer(Modifier.height(32.dp))
                     Button(
                         onClick = {
-                            if (busy || captureStartedAt != null) return@Button
+                            if (busy) return@Button
                             busy = true
                             val permissions = when {
                                 Build.VERSION.SDK_INT >= 34 -> arrayOf(
@@ -116,7 +116,7 @@ class MainActivity : ComponentActivity() {
                                 permissionLauncher.launch(needed.toTypedArray())
                             }
                         },
-                        enabled = !busy && captureStartedAt == null,
+                        enabled = !busy,
                         modifier = Modifier.fillMaxWidth().height(58.dp),
                         shape = CircleShape,
                         colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black)
@@ -140,17 +140,19 @@ class MainActivity : ComponentActivity() {
     private fun openSamsungCamera() {
         val launchIntent = packageManager.getLaunchIntentForPackage("com.sec.android.app.camera")
             ?: Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA)
-        captureStartedAt = System.currentTimeMillis()
-        attempts = 0
-        candidateUri = null
-        candidateSize = -1L
-        stableChecks = 0
-
-        // Start watching BEFORE Samsung Camera opens. Previously monitoring
-        // began in onResume(), so it waited for the user to press Back.
-        checkingCapture = true
-        handler.removeCallbacks(photoCheckRunnable)
-        handler.postDelayed(photoCheckRunnable, 1200)
+        // Do not lock the launch button just because an earlier camera
+        // session is still being watched. Keep that session alive when the
+        // user reopens Samsung Camera; start a fresh watch only when needed.
+        if (captureStartedAt == null || !checkingCapture) {
+            captureStartedAt = System.currentTimeMillis()
+            attempts = 0
+            candidateUri = null
+            candidateSize = -1L
+            stableChecks = 0
+            checkingCapture = true
+            handler.removeCallbacks(photoCheckRunnable)
+            handler.postDelayed(photoCheckRunnable, 1200)
+        }
 
         try {
             startActivity(launchIntent)

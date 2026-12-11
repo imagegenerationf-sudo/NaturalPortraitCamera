@@ -2,6 +2,7 @@ package com.naturalportraitcamera
 
 import android.Manifest
 import android.content.ContentValues
+import android.database.ContentObserver
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
@@ -42,6 +43,17 @@ class MainActivity : ComponentActivity() {
     private var candidateSize: Long = -1L
     private var stableChecks = 0
     private val handler = Handler(Looper.getMainLooper())
+    private val photoCheckRunnable = object : Runnable {
+        override fun run() = findAndProcessNewPhoto()
+    }
+    private val photoObserver = object : ContentObserver(handler) {
+        override fun onChange(selfChange: Boolean, uri: Uri?) {
+            if (checkingCapture) {
+                handler.removeCallbacks(photoCheckRunnable)
+                handler.postDelayed(photoCheckRunnable, 500)
+            }
+        }
+    }
 
     @Composable
     private fun NaturalCameraScreen() {
@@ -78,7 +90,7 @@ class MainActivity : ComponentActivity() {
                     Text("Samsung Portrait Camera", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
                     Spacer(Modifier.height(12.dp))
                     Text(
-                        "Samsung Camera খুলে Portrait Mode-এ ছবি তুলুন। এই অ্যাপে ফিরে এলে নতুন ছবিটি শনাক্ত করে 3:4 করে সেভ করার চেষ্টা করবে।",
+                        "Samsung Camera খুলে Portrait Mode-এ ছবি তুলুন। ছবি তৈরি হলেই স্বয়ংক্রিয়ভাবে 3:4 কপি সেভ হবে।",
                         color = Color(0xFFB8BBC3), fontSize = 14.sp, lineHeight = 22.sp
                     )
                     Spacer(Modifier.height(32.dp))
@@ -137,8 +149,8 @@ class MainActivity : ComponentActivity() {
         // Start watching BEFORE Samsung Camera opens. Previously monitoring
         // began in onResume(), so it waited for the user to press Back.
         checkingCapture = true
-        handler.removeCallbacksAndMessages(null)
-        handler.postDelayed({ findAndProcessNewPhoto() }, 1200)
+        handler.removeCallbacks(photoCheckRunnable)
+        handler.postDelayed(photoCheckRunnable, 1200)
 
         try {
             startActivity(launchIntent)
@@ -152,17 +164,27 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        contentResolver.registerContentObserver(
+            MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+            true,
+            photoObserver
+        )
         setContent { MaterialTheme { NaturalCameraScreen() } }
     }
 
     override fun onResume() {
         super.onResume()
-        // Monitoring starts before Samsung Camera is launched; do not wait
-        // for onResume(), which is called only after returning to this app.
+        // Keep monitoring active if Android resumes this activity while the
+        // Samsung Camera is still open or after returning from it.
+        if (checkingCapture && captureStartedAt != null) {
+            handler.removeCallbacks(photoCheckRunnable)
+            handler.post(photoCheckRunnable)
+        }
     }
 
     override fun onDestroy() {
-        handler.removeCallbacksAndMessages(null)
+        handler.removeCallbacks(photoCheckRunnable)
+        contentResolver.unregisterContentObserver(photoObserver)
         super.onDestroy()
     }
 
@@ -209,15 +231,18 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        if (attempts < 60) {
-            handler.postDelayed({ findAndProcessNewPhoto() }, 1000)
+        // Keep watching for up to 10 minutes. Opening the camera, composing
+        // the shot and taking the photo can take longer than the old 60 sec.
+        if (attempts < 600) {
+            handler.removeCallbacks(photoCheckRunnable)
+            handler.postDelayed(photoCheckRunnable, 1000)
         } else {
             checkingCapture = false
             captureStartedAt = null
             candidateUri = null
             candidateSize = -1L
             stableChecks = 0
-            Toast.makeText(this, "নতুন ছবি শনাক্ত হয়নি। Photos permission-এ Allow all access দিন, তারপর আবার চেষ্টা করুন।", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "১০ মিনিটেও নতুন ছবি পাওয়া যায়নি। Photos permission-এ Allow all access আছে কি না দেখুন।", Toast.LENGTH_LONG).show()
         }
     }
 

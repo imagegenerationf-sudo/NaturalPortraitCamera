@@ -38,6 +38,9 @@ class MainActivity : ComponentActivity() {
     private var captureStartedAt: Long? = null
     private var checkingCapture = false
     private var attempts = 0
+    private var candidateUri: Uri? = null
+    private var candidateSize: Long = -1L
+    private var stableChecks = 0
     private val handler = Handler(Looper.getMainLooper())
 
     @Composable
@@ -127,6 +130,9 @@ class MainActivity : ComponentActivity() {
             ?: Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA)
         captureStartedAt = System.currentTimeMillis()
         attempts = 0
+        candidateUri = null
+        candidateSize = -1L
+        stableChecks = 0
         try {
             startActivity(launchIntent)
         } catch (e: Exception) {
@@ -157,35 +163,74 @@ class MainActivity : ComponentActivity() {
     private fun findAndProcessNewPhoto() {
         val start = captureStartedAt ?: run { checkingCapture = false; return }
         attempts++
-        val photo = try { findLatestPhoto(start) } catch (_: SecurityException) { null }
-        if (photo != null) {
-            captureStartedAt = null
-            checkingCapture = false
-            try {
-                saveCroppedPhoto(photo)
-                Toast.makeText(this, "নতুন ছবি 3:4 করে Pictures/NaturalPortraitCamera-তে সেভ হয়েছে", Toast.LENGTH_LONG).show()
-            } catch (e: Exception) {
-                Toast.makeText(this, "ছবি প্রসেস করা যায়নি: ${e.localizedMessage}", Toast.LENGTH_LONG).show()
+
+        val found = try { findLatestPhoto(start) } catch (_: SecurityException) { null }
+        if (found == null) {
+            candidateUri = null
+            candidateSize = -1L
+            stableChecks = 0
+        } else {
+            val (uri, size) = found
+            if (candidateUri == uri && candidateSize == size) {
+                stableChecks++
+            } else {
+                candidateUri = uri
+                candidateSize = size
+                stableChecks = 1
             }
-        } else if (attempts < 60) {
+
+            // Wait until the camera has finished writing the image. This avoids
+            // processing a partially-written JPEG immediately after returning.
+            if (stableChecks >= 3) {
+                try {
+                    saveCroppedPhoto(uri)
+                    captureStartedAt = null
+                    checkingCapture = false
+                    candidateUri = null
+                    candidateSize = -1L
+                    stableChecks = 0
+                    Toast.makeText(this, "নতুন ছবি 3:4 করে Pictures/NaturalPortraitCamera-তে সেভ হয়েছে", Toast.LENGTH_LONG).show()
+                    return
+                } catch (e: Exception) {
+                    captureStartedAt = null
+                    checkingCapture = false
+                    candidateUri = null
+                    candidateSize = -1L
+                    stableChecks = 0
+                    Toast.makeText(this, "ছবি প্রসেস করা যায়নি: ${e.localizedMessage}", Toast.LENGTH_LONG).show()
+                    return
+                }
+            }
+        }
+
+        if (attempts < 60) {
             handler.postDelayed({ findAndProcessNewPhoto() }, 1000)
         } else {
             checkingCapture = false
             captureStartedAt = null
+            candidateUri = null
+            candidateSize = -1L
+            stableChecks = 0
             Toast.makeText(this, "নতুন ছবি শনাক্ত হয়নি। Photos permission-এ Allow all access দিন, তারপর আবার চেষ্টা করুন।", Toast.LENGTH_LONG).show()
         }
     }
 
-    private fun findLatestPhoto(startMillis: Long): Uri? {
+    private fun findLatestPhoto(startMillis: Long): Pair<Uri, Long>? {
         val collection = MediaStore.Images.Media.EXTERNAL_CONTENT_URI
-        val projection = arrayOf(MediaStore.Images.Media._ID, MediaStore.Images.Media.DATE_TAKEN, MediaStore.Images.Media.DATE_ADDED)
+        val projection = arrayOf(
+            MediaStore.Images.Media._ID,
+            MediaStore.Images.Media.DATE_TAKEN,
+            MediaStore.Images.Media.DATE_ADDED,
+            MediaStore.Images.Media.SIZE
+        )
         val startSeconds = (startMillis - 2000L) / 1000L
         val selection = "(${MediaStore.Images.Media.DATE_TAKEN} >= ? OR ${MediaStore.Images.Media.DATE_ADDED} >= ?) AND ${MediaStore.Images.Media.SIZE} > 0"
         val args = arrayOf((startMillis - 2000L).toString(), startSeconds.toString())
         contentResolver.query(collection, projection, selection, args, "${MediaStore.Images.Media.DATE_ADDED} DESC")?.use { cursor ->
             if (cursor.moveToFirst()) {
                 val id = cursor.getLong(cursor.getColumnIndexOrThrow(MediaStore.Images.Media._ID))
-                return Uri.withAppendedPath(collection, id.toString())
+                val size = cursor.getLong(cursor.getColumnIndexOrThrow(MediaStore.Images.Media.SIZE))
+                return Uri.withAppendedPath(collection, id.toString()) to size
             }
         }
         return null

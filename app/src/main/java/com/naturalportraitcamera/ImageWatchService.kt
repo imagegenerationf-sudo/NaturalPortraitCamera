@@ -4,6 +4,7 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.Service
+import android.app.PendingIntent
 import android.content.ContentValues
 import android.content.Intent
 import android.content.pm.ServiceInfo
@@ -26,6 +27,9 @@ import java.io.FileOutputStream
 class ImageWatchService : Service() {
     companion object {
         const val EXTRA_START_MILLIS = "capture_start_millis"
+        private const val ACTION_SAVE_34 = "com.naturalportraitcamera.ACTION_SAVE_34"
+        private const val EXTRA_PHOTO_URI = "photo_uri"
+        private const val SAVE_CHANNEL_ID = "portrait_photo_save"
         private const val CHANNEL_ID = "portrait_photo_watch"
         private const val NOTIFICATION_ID = 3401
         private const val PREFS = "photo_watch_state"
@@ -42,6 +46,7 @@ class ImageWatchService : Service() {
     private var stableChecks = 0
     private var checks = 0
     private var processing = false
+    private val pendingUris = mutableSetOf<String>()
 
     private val checkRunnable = object : Runnable {
         override fun run() = checkForPhoto()
@@ -78,6 +83,12 @@ class ImageWatchService : Service() {
             startForeground(NOTIFICATION_ID, buildNotification())
         }
 
+        if (intent?.action == ACTION_SAVE_34) {
+            val uriText = intent.getStringExtra(EXTRA_PHOTO_URI)
+            if (!uriText.isNullOrBlank()) saveFromNotification(Uri.parse(uriText))
+            return START_STICKY
+        }
+
         val requestedStart = intent?.getLongExtra(EXTRA_START_MILLIS, 0L) ?: 0L
         if (requestedStart > 0L) {
             startMillis = requestedStart
@@ -100,13 +111,22 @@ class ImageWatchService : Service() {
 
     private fun createNotificationChannel() {
         if (Build.VERSION.SDK_INT >= 26) {
-            val channel = NotificationChannel(
-                CHANNEL_ID, "Portrait photo auto-save", NotificationManager.IMPORTANCE_LOW
+            val manager = getSystemService(NotificationManager::class.java)
+            val serviceChannel = NotificationChannel(
+                CHANNEL_ID, "Portrait photo monitor", NotificationManager.IMPORTANCE_LOW
             ).apply {
-                description = "Watches for a new Samsung Camera photo and saves a 3:4 copy."
+                description = "Keeps the photo watcher running."
                 setShowBadge(false)
             }
-            getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
+            val saveChannel = NotificationChannel(
+                SAVE_CHANNEL_ID, "3:4 photo save button", NotificationManager.IMPORTANCE_HIGH
+            ).apply {
+                description = "Shows a Save button after a new camera photo is detected."
+                setShowBadge(true)
+                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+            }
+            manager.createNotificationChannel(serviceChannel)
+            manager.createNotificationChannel(saveChannel)
         }
     }
 
@@ -136,28 +156,10 @@ class ImageWatchService : Service() {
             }
 
             if (stableChecks >= 3) {
-                processing = true
-                try {
-                    saveCroppedPhoto(uri)
-                    lastProcessedUri = uri.toString()
-                    getSharedPreferences(PREFS, MODE_PRIVATE).edit()
-                        .putString(KEY_LAST_URI, lastProcessedUri).apply()
-                    Toast.makeText(
-                        this,
-                        "নতুন ছবি ৩:৪ করে Pictures/NaturalPortraitCamera-তে সেভ হয়েছে",
-                        Toast.LENGTH_LONG
-                    ).show()
-                } catch (e: Exception) {
-                    Toast.makeText(
-                        this, "ছবি ৩:৪ সেভ করা যায়নি: ${e.localizedMessage}",
-                        Toast.LENGTH_LONG
-                    ).show()
-                } finally {
-                    processing = false
-                    candidateUri = null
-                    candidateSize = -1L
-                    stableChecks = 0
-                }
+                if (pendingUris.add(uri.toString())) showSaveNotification(uri)
+                candidateUri = null
+                candidateSize = -1L
+                stableChecks = 0
             }
         } else {
             candidateUri = null
@@ -171,6 +173,66 @@ class ImageWatchService : Service() {
         }
         handler.removeCallbacks(checkRunnable)
         handler.postDelayed(checkRunnable, 1000)
+    }
+
+    private fun showSaveNotification(uri: Uri) {
+        val notificationId = 5000 + (uri.toString().hashCode() and 0x3fffffff)
+        val actionIntent = Intent(this, ImageWatchService::class.java).apply {
+            action = ACTION_SAVE_34
+            putExtra(EXTRA_PHOTO_URI, uri.toString())
+        }
+        val pendingIntent = PendingIntent.getForegroundService(
+            this, notificationId, actionIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val notification = NotificationCompat.Builder(this, SAVE_CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.ic_menu_camera)
+            .setContentTitle("ছবি তোলা হয়েছে")
+            .setContentText("ছবিটি ৩:৪ অনুপাতে সেভ করতে নিচের বাটনে চাপ দিন")
+            .addAction(android.R.drawable.ic_menu_save, "3:4 Save", pendingIntent)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+            .setAutoCancel(true)
+            .setOnlyAlertOnce(true)
+            .build()
+        getSystemService(NotificationManager::class.java).notify(notificationId, notification)
+    }
+
+    private fun saveFromNotification(uri: Uri) {
+        if (processing) {
+            handler.postDelayed({ saveFromNotification(uri) }, 500)
+            return
+        }
+        processing = true
+        Thread {
+            try {
+                saveCroppedPhoto(uri)
+                lastProcessedUri = uri.toString()
+                getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                    .putString(KEY_LAST_URI, lastProcessedUri).apply()
+                pendingUris.remove(uri.toString())
+                val id = 5000 + (uri.toString().hashCode() and 0x3fffffff)
+                getSystemService(NotificationManager::class.java).cancel(id)
+                handler.post {
+                    Toast.makeText(
+                        this, "৩:৪ ছবি Pictures/NaturalPortraitCamera-তে সেভ হয়েছে",
+                        Toast.LENGTH_LONG
+                    ).show()
+                    processing = false
+                    handler.removeCallbacks(checkRunnable)
+                    handler.post(checkRunnable)
+                }
+            } catch (e: Exception) {
+                handler.post {
+                    Toast.makeText(
+                        this, "ছবি ৩:৪ সেভ করা যায়নি: ${e.localizedMessage}",
+                        Toast.LENGTH_LONG
+                    ).show()
+                    processing = false
+                    handler.postDelayed(checkRunnable, 500)
+                }
+            }
+        }.start()
     }
 
     private fun findLatestPhoto(start: Long): Pair<Uri, Long>? {

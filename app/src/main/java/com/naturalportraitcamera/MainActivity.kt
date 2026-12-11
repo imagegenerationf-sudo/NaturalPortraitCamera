@@ -4,7 +4,6 @@ import android.Manifest
 import android.content.ContentValues
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.database.Cursor
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
@@ -21,11 +20,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
+import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -42,8 +37,8 @@ import java.io.FileOutputStream
 class MainActivity : ComponentActivity() {
     private var captureStartedAt: Long? = null
     private var checkingCapture = false
-    private val handler = Handler(Looper.getMainLooper())
     private var attempts = 0
+    private val handler = Handler(Looper.getMainLooper())
 
     @Composable
     private fun NaturalCameraScreen() {
@@ -51,10 +46,18 @@ class MainActivity : ComponentActivity() {
         var busy by remember { mutableStateOf(false) }
 
         val permissionLauncher = rememberLauncherForActivityResult(
-            ActivityResultContracts.RequestPermission()
-        ) { granted ->
-            if (granted) openSamsungCamera()
-            else Toast.makeText(context, "নতুন ছবি শনাক্ত করতে Photos permission প্রয়োজন", Toast.LENGTH_LONG).show()
+            ActivityResultContracts.RequestMultiplePermissions()
+        ) { result ->
+            val fullAccess = if (Build.VERSION.SDK_INT >= 33) {
+                result[Manifest.permission.READ_MEDIA_IMAGES] == true ||
+                    ContextCompat.checkSelfPermission(this, Manifest.permission.READ_MEDIA_IMAGES) == PackageManager.PERMISSION_GRANTED
+            } else {
+                result[Manifest.permission.READ_EXTERNAL_STORAGE] == true ||
+                    ContextCompat.checkSelfPermission(this, Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
+            }
+            if (fullAccess) openSamsungCamera()
+            else Toast.makeText(context, "স্বয়ংক্রিয়ভাবে নতুন ছবি খুঁজতে Photos and videos-এ Allow all access দিন।", Toast.LENGTH_LONG).show()
+            busy = false
         }
 
         Surface(modifier = Modifier.fillMaxSize(), color = Color(0xFF101114)) {
@@ -72,7 +75,7 @@ class MainActivity : ComponentActivity() {
                     Text("Samsung Portrait Camera", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
                     Spacer(Modifier.height(12.dp))
                     Text(
-                        "Samsung Camera-তে Portrait Mode নির্বাচন করে ছবি তুলুন। ফিরে এলেই নতুন ছবিটি নিজে থেকে খুঁজে 3:4 করে সেভ হবে।",
+                        "Samsung Camera খুলে Portrait Mode-এ ছবি তুলুন। এই অ্যাপে ফিরে এলে নতুন ছবিটি শনাক্ত করে 3:4 করে সেভ করার চেষ্টা করবে।",
                         color = Color(0xFFB8BBC3), fontSize = 14.sp, lineHeight = 22.sp
                     )
                     Spacer(Modifier.height(32.dp))
@@ -80,27 +83,43 @@ class MainActivity : ComponentActivity() {
                         onClick = {
                             if (busy || captureStartedAt != null) return@Button
                             busy = true
-                            val permission = if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_IMAGES else Manifest.permission.READ_EXTERNAL_STORAGE
-                            if (ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED) {
+                            val permissions = when {
+                                Build.VERSION.SDK_INT >= 34 -> arrayOf(
+                                    Manifest.permission.READ_MEDIA_IMAGES,
+                                    Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED
+                                )
+                                Build.VERSION.SDK_INT >= 33 -> arrayOf(Manifest.permission.READ_MEDIA_IMAGES)
+                                else -> arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
+                            }
+                            val needed = permissions.filter {
+                                ContextCompat.checkSelfPermission(context, it) != PackageManager.PERMISSION_GRANTED
+                            }
+                            if (needed.isEmpty()) {
+                                busy = false
                                 openSamsungCamera()
                             } else {
-                                permissionLauncher.launch(permission)
+                                permissionLauncher.launch(needed.toTypedArray())
                             }
-                            busy = false
                         },
                         enabled = !busy && captureStartedAt == null,
                         modifier = Modifier.fillMaxWidth().height(58.dp),
                         shape = CircleShape,
                         colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black)
                     ) {
-                        Text("Samsung Camera খুলুন", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                        Text(if (busy) "অনুমতি যাচাই হচ্ছে..." else "Samsung Camera খুলুন", fontSize = 16.sp, fontWeight = FontWeight.Bold)
                     }
                     Spacer(Modifier.height(16.dp))
-                    Text("ছবি তুলে এই অ্যাপে ফিরে আসুন — বাকিটা অটো", color = Color(0xFF8F939D), fontSize = 12.sp)
+                    Text("ছবি তুলে Back চাপুন — নতুন ছবিটি অটো প্রসেস হবে", color = Color(0xFF8F939D), fontSize = 12.sp)
                 }
                 Text("SAMSUNG PORTRAIT  •  AUTO 3:4 SAVE", color = Color(0xFF8F939D), fontSize = 9.sp, letterSpacing = 1.sp)
             }
         }
+    }
+
+    private fun hasFullImageAccess(): Boolean {
+        val permission = if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_IMAGES
+            else Manifest.permission.READ_EXTERNAL_STORAGE
+        return ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED
     }
 
     private fun openSamsungCamera() {
@@ -126,8 +145,13 @@ class MainActivity : ComponentActivity() {
         if (captureStartedAt != null && !checkingCapture) {
             checkingCapture = true
             attempts = 0
-            handler.postDelayed({ findAndProcessNewPhoto() }, 900)
+            handler.postDelayed({ findAndProcessNewPhoto() }, 1200)
         }
+    }
+
+    override fun onDestroy() {
+        handler.removeCallbacksAndMessages(null)
+        super.onDestroy()
     }
 
     private fun findAndProcessNewPhoto() {
@@ -139,32 +163,26 @@ class MainActivity : ComponentActivity() {
             checkingCapture = false
             try {
                 saveCroppedPhoto(photo)
-                Toast.makeText(this, "নতুন ছবি 3:4 করে Gallery-তে সেভ হয়েছে", Toast.LENGTH_LONG).show()
+                Toast.makeText(this, "নতুন ছবি 3:4 করে Pictures/NaturalPortraitCamera-তে সেভ হয়েছে", Toast.LENGTH_LONG).show()
             } catch (e: Exception) {
                 Toast.makeText(this, "ছবি প্রসেস করা যায়নি: ${e.localizedMessage}", Toast.LENGTH_LONG).show()
             }
-        } else if (attempts < 12) {
-            handler.postDelayed({ findAndProcessNewPhoto() }, 700)
+        } else if (attempts < 60) {
+            handler.postDelayed({ findAndProcessNewPhoto() }, 1000)
         } else {
             checkingCapture = false
             captureStartedAt = null
-            Toast.makeText(this, "নতুন ছবি পাওয়া যায়নি। Samsung Camera-তে ছবি তুলে আবার অ্যাপে ফিরুন।", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "নতুন ছবি শনাক্ত হয়নি। Photos permission-এ Allow all access দিন, তারপর আবার চেষ্টা করুন।", Toast.LENGTH_LONG).show()
         }
     }
 
     private fun findLatestPhoto(startMillis: Long): Uri? {
         val collection = MediaStore.Images.Media.EXTERNAL_CONTENT_URI
-        val projection = arrayOf(
-            MediaStore.Images.Media._ID,
-            MediaStore.Images.Media.DATE_TAKEN,
-            MediaStore.Images.Media.DATE_ADDED
-        )
-        val selection = "${MediaStore.Images.Media.DATE_TAKEN} >= ? OR ${MediaStore.Images.Media.DATE_ADDED} >= ?"
-        val args = arrayOf((startMillis - 5000L).toString(), ((startMillis - 5000L) / 1000L).toString())
-        contentResolver.query(
-            collection, projection, selection, args,
-            "${MediaStore.Images.Media.DATE_ADDED} DESC"
-        )?.use { cursor ->
+        val projection = arrayOf(MediaStore.Images.Media._ID, MediaStore.Images.Media.DATE_TAKEN, MediaStore.Images.Media.DATE_ADDED)
+        val startSeconds = (startMillis - 2000L) / 1000L
+        val selection = "(${MediaStore.Images.Media.DATE_TAKEN} >= ? OR ${MediaStore.Images.Media.DATE_ADDED} >= ?) AND ${MediaStore.Images.Media.SIZE} > 0"
+        val args = arrayOf((startMillis - 2000L).toString(), startSeconds.toString())
+        contentResolver.query(collection, projection, selection, args, "${MediaStore.Images.Media.DATE_ADDED} DESC")?.use { cursor ->
             if (cursor.moveToFirst()) {
                 val id = cursor.getLong(cursor.getColumnIndexOrThrow(MediaStore.Images.Media._ID))
                 return Uri.withAppendedPath(collection, id.toString())
@@ -217,6 +235,7 @@ class MainActivity : ComponentActivity() {
                     put(MediaStore.Images.Media.DISPLAY_NAME, "NaturalPortrait_${System.currentTimeMillis()}.jpg")
                     put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
                     put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/NaturalPortraitCamera")
+                    if (Build.VERSION.SDK_INT >= 29) put(MediaStore.Images.Media.IS_PENDING, 1)
                 }
                 val outputUri = contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
                     ?: error("Gallery entry তৈরি হয়নি")
@@ -224,6 +243,10 @@ class MainActivity : ComponentActivity() {
                     contentResolver.openOutputStream(outputUri)?.use { out ->
                         if (!cropped.compress(Bitmap.CompressFormat.JPEG, 100, out)) error("JPEG লেখা যায়নি")
                     } ?: error("ফাইল খোলা যায়নি")
+                    if (Build.VERSION.SDK_INT >= 29) {
+                        val done = ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }
+                        contentResolver.update(outputUri, done, null, null)
+                    }
                 } catch (e: Exception) {
                     contentResolver.delete(outputUri, null, null)
                     throw e

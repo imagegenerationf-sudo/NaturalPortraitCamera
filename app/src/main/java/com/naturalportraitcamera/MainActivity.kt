@@ -36,25 +36,6 @@ import java.io.File
 import java.io.FileOutputStream
 
 class MainActivity : ComponentActivity() {
-    private var captureStartedAt: Long? = null
-    private var checkingCapture = false
-    private var attempts = 0
-    private var candidateUri: Uri? = null
-    private var candidateSize: Long = -1L
-    private var stableChecks = 0
-    private val handler = Handler(Looper.getMainLooper())
-    private val photoCheckRunnable = object : Runnable {
-        override fun run() = findAndProcessNewPhoto()
-    }
-    private val photoObserver = object : ContentObserver(handler) {
-        override fun onChange(selfChange: Boolean, uri: Uri?) {
-            if (checkingCapture) {
-                handler.removeCallbacks(photoCheckRunnable)
-                handler.postDelayed(photoCheckRunnable, 500)
-            }
-        }
-    }
-
     @Composable
     private fun NaturalCameraScreen() {
         val context = LocalContext.current
@@ -131,154 +112,23 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun hasFullImageAccess(): Boolean {
-        val permission = if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_IMAGES
-            else Manifest.permission.READ_EXTERNAL_STORAGE
-        return ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED
-    }
-
     private fun openSamsungCamera() {
         val launchIntent = packageManager.getLaunchIntentForPackage("com.sec.android.app.camera")
             ?: Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA)
-        // Do not lock the launch button just because an earlier camera
-        // session is still being watched. Keep that session alive when the
-        // user reopens Samsung Camera; start a fresh watch only when needed.
-        if (captureStartedAt == null || !checkingCapture) {
-            captureStartedAt = System.currentTimeMillis()
-            attempts = 0
-            candidateUri = null
-            candidateSize = -1L
-            stableChecks = 0
-            checkingCapture = true
-            handler.removeCallbacks(photoCheckRunnable)
-            handler.postDelayed(photoCheckRunnable, 1200)
+        val serviceIntent = Intent(this, ImageWatchService::class.java).apply {
+            putExtra(ImageWatchService.EXTRA_START_MILLIS, System.currentTimeMillis())
         }
-
         try {
+            androidx.core.content.ContextCompat.startForegroundService(this, serviceIntent)
             startActivity(launchIntent)
         } catch (e: Exception) {
-            handler.removeCallbacksAndMessages(null)
-            checkingCapture = false
-            captureStartedAt = null
-            Toast.makeText(this, "Samsung Camera চালু করা যায়নি", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "ক্যামেরা বা অটো-সেভ সার্ভিস চালু করা যায়নি: ${e.localizedMessage}", Toast.LENGTH_LONG).show()
         }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        contentResolver.registerContentObserver(
-            MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
-            true,
-            photoObserver
-        )
         setContent { MaterialTheme { NaturalCameraScreen() } }
-    }
-
-    override fun onResume() {
-        super.onResume()
-        // Keep monitoring active if Android resumes this activity while the
-        // Samsung Camera is still open or after returning from it.
-        if (checkingCapture && captureStartedAt != null) {
-            handler.removeCallbacks(photoCheckRunnable)
-            handler.post(photoCheckRunnable)
-        }
-    }
-
-    override fun onDestroy() {
-        handler.removeCallbacks(photoCheckRunnable)
-        contentResolver.unregisterContentObserver(photoObserver)
-        super.onDestroy()
-    }
-
-    private fun findAndProcessNewPhoto() {
-        val start = captureStartedAt ?: run { checkingCapture = false; return }
-        attempts++
-
-        val found = try { findLatestPhoto(start) } catch (_: SecurityException) { null }
-        if (found == null) {
-            candidateUri = null
-            candidateSize = -1L
-            stableChecks = 0
-        } else {
-            val (uri, size) = found
-            if (candidateUri == uri && candidateSize == size) {
-                stableChecks++
-            } else {
-                candidateUri = uri
-                candidateSize = size
-                stableChecks = 1
-            }
-
-            // Wait until the camera has finished writing the image. This avoids
-            // processing a partially-written JPEG immediately after returning.
-            if (stableChecks >= 3) {
-                try {
-                    saveCroppedPhoto(uri)
-                    captureStartedAt = null
-                    checkingCapture = false
-                    candidateUri = null
-                    candidateSize = -1L
-                    stableChecks = 0
-                    Toast.makeText(this, "নতুন ছবি 3:4 করে Pictures/NaturalPortraitCamera-তে সেভ হয়েছে", Toast.LENGTH_LONG).show()
-                    return
-                } catch (e: Exception) {
-                    captureStartedAt = null
-                    checkingCapture = false
-                    candidateUri = null
-                    candidateSize = -1L
-                    stableChecks = 0
-                    Toast.makeText(this, "ছবি প্রসেস করা যায়নি: ${e.localizedMessage}", Toast.LENGTH_LONG).show()
-                    return
-                }
-            }
-        }
-
-        // Keep watching for up to 10 minutes. Opening the camera, composing
-        // the shot and taking the photo can take longer than the old 60 sec.
-        if (attempts < 600) {
-            handler.removeCallbacks(photoCheckRunnable)
-            handler.postDelayed(photoCheckRunnable, 1000)
-        } else {
-            checkingCapture = false
-            captureStartedAt = null
-            candidateUri = null
-            candidateSize = -1L
-            stableChecks = 0
-            Toast.makeText(this, "১০ মিনিটেও নতুন ছবি পাওয়া যায়নি। Photos permission-এ Allow all access আছে কি না দেখুন।", Toast.LENGTH_LONG).show()
-        }
-    }
-
-    private fun findLatestPhoto(startMillis: Long): Pair<Uri, Long>? {
-        val collection = MediaStore.Images.Media.EXTERNAL_CONTENT_URI
-        val projection = arrayOf(
-            MediaStore.Images.Media._ID,
-            MediaStore.Images.Media.DATE_TAKEN,
-            MediaStore.Images.Media.DATE_ADDED,
-            MediaStore.Images.Media.SIZE
-        )
-        val startSeconds = (startMillis - 2000L) / 1000L
-        val selection = "(${MediaStore.Images.Media.DATE_TAKEN} >= ? OR ${MediaStore.Images.Media.DATE_ADDED} >= ?) AND ${MediaStore.Images.Media.SIZE} > 0"
-        val args = arrayOf((startMillis - 2000L).toString(), startSeconds.toString())
-        contentResolver.query(collection, projection, selection, args, "${MediaStore.Images.Media.DATE_ADDED} DESC")?.use { cursor ->
-            if (cursor.moveToFirst()) {
-                val id = cursor.getLong(cursor.getColumnIndexOrThrow(MediaStore.Images.Media._ID))
-                val size = cursor.getLong(cursor.getColumnIndexOrThrow(MediaStore.Images.Media.SIZE))
-                return Uri.withAppendedPath(collection, id.toString()) to size
-            }
-        }
-        return null
-    }
-
-    private fun saveCroppedPhoto(uri: Uri) {
-        val source = File(cacheDir, "portrait_source_${System.currentTimeMillis()}.jpg")
-        try {
-            contentResolver.openInputStream(uri)?.use { input ->
-                FileOutputStream(source).use { output -> input.copyTo(output) }
-            } ?: error("ছবির ফাইল পড়া যায়নি")
-            saveCroppedPhoto(source)
-        } finally {
-            source.delete()
-        }
     }
 
     private fun saveCroppedPhoto(source: File) {

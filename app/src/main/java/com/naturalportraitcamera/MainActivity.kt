@@ -71,7 +71,7 @@ class MainActivity : ComponentActivity() {
                     Text("Samsung Portrait Camera", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
                     Spacer(Modifier.height(12.dp))
                     Text(
-                        "Samsung Camera খুলে Portrait Mode-এ ছবি তুলুন। ছবি তৈরি হলেই স্বয়ংক্রিয়ভাবে 3:4 কপি সেভ হবে।",
+                        "Samsung Camera খুলে Portrait Mode-এ ছবি তুলুন। ছবি তোলার পর নোটিফিকেশনের 3:4 Save বাটনে চাপ দিন।",
                         color = Color(0xFFB8BBC3), fontSize = 14.sp, lineHeight = 22.sp
                     )
                     Spacer(Modifier.height(32.dp))
@@ -82,9 +82,10 @@ class MainActivity : ComponentActivity() {
                             val permissions = when {
                                 Build.VERSION.SDK_INT >= 34 -> arrayOf(
                                     Manifest.permission.READ_MEDIA_IMAGES,
-                                    Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED
+                                    Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED,
+                                    Manifest.permission.POST_NOTIFICATIONS
                                 )
-                                Build.VERSION.SDK_INT >= 33 -> arrayOf(Manifest.permission.READ_MEDIA_IMAGES)
+                                Build.VERSION.SDK_INT >= 33 -> arrayOf(Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.POST_NOTIFICATIONS)
                                 else -> arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
                             }
                             val needed = permissions.filter {
@@ -105,7 +106,7 @@ class MainActivity : ComponentActivity() {
                         Text(if (busy) "অনুমতি যাচাই হচ্ছে..." else "Samsung Camera খুলুন", fontSize = 16.sp, fontWeight = FontWeight.Bold)
                     }
                     Spacer(Modifier.height(16.dp))
-                    Text("ছবি তোলার পর Back না চাপলেও অটো 3:4 সেভ হবে", color = Color(0xFF8F939D), fontSize = 12.sp)
+                    Text("ছবি তোলার পর নোটিফিকেশনে 3:4 Save চাপুন", color = Color(0xFF8F939D), fontSize = 12.sp)
                 }
                 Text("SAMSUNG PORTRAIT  •  AUTO 3:4 SAVE", color = Color(0xFF8F939D), fontSize = 9.sp, letterSpacing = 1.sp)
             }

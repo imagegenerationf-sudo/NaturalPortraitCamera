@@ -112,7 +112,7 @@ class MainActivity : ComponentActivity() {
                         Text(if (busy) "অনুমতি যাচাই হচ্ছে..." else "Samsung Camera খুলুন", fontSize = 16.sp, fontWeight = FontWeight.Bold)
                     }
                     Spacer(Modifier.height(16.dp))
-                    Text("ছবি তুলে Back চাপুন — নতুন ছবিটি অটো প্রসেস হবে", color = Color(0xFF8F939D), fontSize = 12.sp)
+                    Text("ছবি তোলার পর Back না চাপলেও অটো 3:4 সেভ হবে", color = Color(0xFF8F939D), fontSize = 12.sp)
                 }
                 Text("SAMSUNG PORTRAIT  •  AUTO 3:4 SAVE", color = Color(0xFF8F939D), fontSize = 9.sp, letterSpacing = 1.sp)
             }
@@ -133,9 +133,18 @@ class MainActivity : ComponentActivity() {
         candidateUri = null
         candidateSize = -1L
         stableChecks = 0
+
+        // Start watching BEFORE Samsung Camera opens. Previously monitoring
+        // began in onResume(), so it waited for the user to press Back.
+        checkingCapture = true
+        handler.removeCallbacksAndMessages(null)
+        handler.postDelayed({ findAndProcessNewPhoto() }, 1200)
+
         try {
             startActivity(launchIntent)
         } catch (e: Exception) {
+            handler.removeCallbacksAndMessages(null)
+            checkingCapture = false
             captureStartedAt = null
             Toast.makeText(this, "Samsung Camera চালু করা যায়নি", Toast.LENGTH_LONG).show()
         }
@@ -148,11 +157,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        if (captureStartedAt != null && !checkingCapture) {
-            checkingCapture = true
-            attempts = 0
-            handler.postDelayed({ findAndProcessNewPhoto() }, 1200)
-        }
+        // Monitoring starts before Samsung Camera is launched; do not wait
+        // for onResume(), which is called only after returning to this app.
     }
 
     override fun onDestroy() {

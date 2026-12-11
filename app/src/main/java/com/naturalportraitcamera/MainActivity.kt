@@ -108,7 +108,7 @@ class MainActivity : ComponentActivity() {
                     Spacer(Modifier.height(16.dp))
                     Text("ছবি তোলার পর নোটিফিকেশনে 3:4 Save চাপুন", color = Color(0xFF8F939D), fontSize = 12.sp)
                 }
-                Text("SAMSUNG PORTRAIT  •  AUTO 3:4 SAVE", color = Color(0xFF8F939D), fontSize = 9.sp, letterSpacing = 1.sp)
+                Text("SAMSUNG PORTRAIT  •  MANUAL 3:4 SAVE", color = Color(0xFF8F939D), fontSize = 9.sp, letterSpacing = 1.sp)
             }
         }
     }

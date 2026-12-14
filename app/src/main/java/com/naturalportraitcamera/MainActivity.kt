@@ -10,7 +10,6 @@ import android.graphics.PorterDuff
 import android.graphics.PorterDuffXfermode
 import android.net.Uri
 import android.content.pm.PackageManager
-import android.hardware.camera2.CaptureRequest
 import android.os.Build
 import android.os.Bundle
 import android.provider.MediaStore
@@ -24,7 +23,6 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.camera.camera2.interop.Camera2Interop
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.FocusMeteringAction
@@ -33,8 +31,6 @@ import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.Preview
 import androidx.camera.core.resolutionselector.ResolutionSelector
 import androidx.camera.core.resolutionselector.ResolutionStrategy
-import androidx.camera.extensions.ExtensionMode
-import androidx.camera.extensions.ExtensionsManager
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.core.content.ContextCompat
@@ -62,12 +58,9 @@ class MainActivity : ComponentActivity() {
     private lateinit var framingOverlay: FramingOverlay
     private var camera: Camera? = null
     private var provider: ProcessCameraProvider? = null
-    private var extensionsManager: ExtensionsManager? = null
     private var flashEnabled = false
     private var portraitEnabled = false
-    private var guidesEnabled = true
     private var selectedZoom = 1f
-    private var bokehAvailable = false
     private val segmenter by lazy { Segmentation.getClient(SelfieSegmenterOptions.Builder().setDetectorMode(SelfieSegmenterOptions.SINGLE_IMAGE_MODE).build()) }
     private var framingMode = 0 // 0 = head/shoulders, 1 = half body, 2 = full body
 
@@ -245,22 +238,16 @@ class MainActivity : ComponentActivity() {
             .setResolutionSelector(resolutionSelector)
             .setJpegQuality(100)
             .setFlashMode(ImageCapture.FLASH_MODE_OFF)
-        // Ask the camera HAL for quality-oriented denoise and edge processing.
-        // Unsupported keys/modes may be ignored by individual camera vendors.
-        try {
-            val interop = Camera2Interop.Extender(captureBuilder)
-            // Let Samsung's camera HAL/ISP render the JPEG; request quality modes.
-            interop.setCaptureRequestOption(CaptureRequest.NOISE_REDUCTION_MODE, CaptureRequest.NOISE_REDUCTION_MODE_HIGH_QUALITY)
-            interop.setCaptureRequestOption(CaptureRequest.EDGE_MODE, CaptureRequest.EDGE_MODE_FAST)
-            interop.setCaptureRequestOption(CaptureRequest.HOT_PIXEL_MODE, CaptureRequest.HOT_PIXEL_MODE_HIGH_QUALITY)
-            interop.setCaptureRequestOption(CaptureRequest.SHADING_MODE, CaptureRequest.SHADING_MODE_HIGH_QUALITY)
-            interop.setCaptureRequestOption(CaptureRequest.COLOR_CORRECTION_ABERRATION_MODE, CaptureRequest.COLOR_CORRECTION_ABERRATION_MODE_HIGH_QUALITY)
-        } catch (_: Exception) { /* unsupported vendor controls retain HAL defaults */ }
+        // Do not override Samsung's ISP noise-reduction, edge, colour or shading modes.
+        // CameraX/HAL defaults are device-tuned; forced FAST edge or HIGH_QUALITY NR
+        // can create oversharpening, waxy texture or block-like detail on some HALs.
         imageCapture = captureBuilder.build()
 
         try {
             cameraProvider.unbindAll()
             camera = cameraProvider.bindToLifecycle(this, selector, preview, imageCapture)
+            val negotiated = imageCapture.resolutionInfo?.resolution
+            android.util.Log.i("NaturalCamera", "Negotiated still resolution=${negotiated?.width}x${negotiated?.height}; zoom=$selectedZoom; captureMode=MAXIMIZE_QUALITY")
             portraitButton.text = if (portraitEnabled) "PORTRAIT · ON" else "PORTRAIT · OFF"
             setZoom(selectedZoom)
         } catch (e: Exception) {
@@ -298,6 +285,11 @@ class MainActivity : ComponentActivity() {
         imageCapture.takePicture(output, cameraExecutor, object : ImageCapture.OnImageSavedCallback {
             override fun onImageSaved(result: ImageCapture.OutputFileResults) {
                 val uri = result.savedUri
+                if (uri != null) {
+                    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+                    android.util.Log.i("NaturalCamera", "Saved JPEG=${bounds.outWidth}x${bounds.outHeight}; zoom=$selectedZoom; portrait=$portraitEnabled")
+                }
                 if (portraitEnabled && uri != null) {
                     applyAiPortrait(uri) { success ->
                         runOnUiThread {

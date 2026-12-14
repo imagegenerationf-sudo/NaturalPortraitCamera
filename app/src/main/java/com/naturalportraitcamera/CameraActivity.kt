@@ -4,6 +4,8 @@ import android.content.ContentValues
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CaptureRequest
 import android.os.Build
 import android.os.Bundle
 import android.provider.MediaStore
@@ -16,6 +18,8 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
+import androidx.camera.camera2.interop.Camera2CameraInfo
+import androidx.camera.camera2.interop.Camera2Interop
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.Preview
@@ -39,6 +43,7 @@ class CameraActivity : ComponentActivity() {
     private var zoom = 1f
     private var portraitAvailable = false
     private var portraitEnabled = false
+    private var processingLabel = "Camera HAL Auto"
     private lateinit var zoomButtons: List<TextView>
     private lateinit var portraitButton: TextView
     private lateinit var shutter: TextView
@@ -182,17 +187,71 @@ class CameraActivity : ComponentActivity() {
             val preview = Preview.Builder().build().also {
                 it.surfaceProvider = previewView.surfaceProvider
             }
-            imageCapture = ImageCapture.Builder()
+            val captureBuilder = ImageCapture.Builder()
                 .setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY)
                 .setTargetAspectRatio(androidx.camera.core.AspectRatio.RATIO_4_3)
                 .setTargetRotation(previewView.display?.rotation ?: Surface.ROTATION_0)
-                .build()
+
+            // Use only Camera2 modes explicitly advertised by this camera.
+            // Keep the vendor BOKEH extension in control when portrait mode is active.
+            processingLabel = if (portraitEnabled && portraitAvailable) {
+                "Device Bokeh"
+            } else {
+                try {
+                    val info = Camera2CameraInfo.from(provider.getCameraInfo(selector))
+                    val sceneModes = info.getCameraCharacteristic(
+                        CameraCharacteristics.CONTROL_AVAILABLE_SCENE_MODES
+                    )?.toSet().orEmpty()
+                    val noiseModes = info.getCameraCharacteristic(
+                        CameraCharacteristics.NOISE_REDUCTION_AVAILABLE_NOISE_REDUCTION_MODES
+                    )?.toSet().orEmpty()
+                    val edgeModes = info.getCameraCharacteristic(
+                        CameraCharacteristics.EDGE_AVAILABLE_EDGE_MODES
+                    )?.toSet().orEmpty()
+                    val extender = Camera2Interop.Extender(captureBuilder)
+                    if (CaptureRequest.CONTROL_SCENE_MODE_HDR in sceneModes) {
+                        extender.setCaptureRequestOption(
+                            CaptureRequest.CONTROL_MODE,
+                            CaptureRequest.CONTROL_MODE_USE_SCENE_MODE
+                        )
+                        extender.setCaptureRequestOption(
+                            CaptureRequest.CONTROL_SCENE_MODE,
+                            CaptureRequest.CONTROL_SCENE_MODE_HDR
+                        )
+                    } else {
+                        extender.setCaptureRequestOption(
+                            CaptureRequest.CONTROL_MODE,
+                            CaptureRequest.CONTROL_MODE_AUTO
+                        )
+                    }
+                    if (CaptureRequest.NOISE_REDUCTION_MODE_HIGH_QUALITY in noiseModes) {
+                        extender.setCaptureRequestOption(
+                            CaptureRequest.NOISE_REDUCTION_MODE,
+                            CaptureRequest.NOISE_REDUCTION_MODE_HIGH_QUALITY
+                        )
+                    }
+                    if (CaptureRequest.EDGE_MODE_HIGH_QUALITY in edgeModes) {
+                        extender.setCaptureRequestOption(
+                            CaptureRequest.EDGE_MODE,
+                            CaptureRequest.EDGE_MODE_HIGH_QUALITY
+                        )
+                    }
+                    if (CaptureRequest.CONTROL_SCENE_MODE_HDR in sceneModes) {
+                        "HDR Scene + HQ NR/Edge"
+                    } else {
+                        "HAL Auto + HQ NR/Edge"
+                    }
+                } catch (_: Exception) {
+                    "Camera HAL Auto"
+                }
+            }
+            imageCapture = captureBuilder.build()
 
             provider.unbindAll()
             camera = provider.bindToLifecycle(this, selector, preview, imageCapture)
             camera?.cameraControl?.setZoomRatio(zoom)
             val maxZoom = camera?.cameraInfo?.zoomState?.value?.maxZoomRatio ?: 1f
-            status.text = "Rear Main Camera • Max ${maxZoom}x • 3:4 Save"
+            status.text = "Rear Main • ${maxZoom}x max • ${processingLabel} • 3:4"
             refreshZoomButtons()
             refreshPortraitButton()
         } catch (e: Exception) {

@@ -47,8 +47,8 @@ class MainActivity : ComponentActivity() {
     private lateinit var cameraExecutor: ExecutorService
     private lateinit var zoomLabel: TextView
     private lateinit var captureButton: Button
-    private lateinit var portraitButton: Button
-    private lateinit var guideButton: Button
+    private lateinit var portraitButton: TextView
+    private lateinit var guideButton: TextView
     private lateinit var framingOverlay: FramingOverlay
     private var camera: Camera? = null
     private var provider: ProcessCameraProvider? = null

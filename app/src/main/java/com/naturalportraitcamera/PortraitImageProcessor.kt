@@ -9,6 +9,7 @@ import com.google.mlkit.vision.segmentation.Segmentation
 import com.google.mlkit.vision.segmentation.Segmenter
 import com.google.mlkit.vision.segmentation.selfie.SelfieSegmenterOptions
 import java.util.concurrent.TimeUnit
+import java.nio.ByteOrder
 import kotlin.math.max
 import kotlin.math.min
 
@@ -31,7 +32,7 @@ class PortraitImageProcessor {
             25,
             TimeUnit.SECONDS
         )
-        val maskBuffer = mask.buffer.duplicate()
+        val maskBuffer = mask.buffer.duplicate().order(ByteOrder.nativeOrder())
         val maskWidth = mask.width
         val maskHeight = mask.height
         if (maskWidth <= 0 || maskHeight <= 0) return source
@@ -58,7 +59,7 @@ class PortraitImageProcessor {
                 val mx = min(maskWidth - 1, (x * scaleX).toInt())
                 val index = y * source.width + x
                 val maskIndex = my * maskWidth + mx
-                val confidence = if (maskIndex < maskBuffer.limit()) ((maskBuffer.get(maskIndex).toInt() and 0xFF) / 255f).coerceIn(0f, 1f) else 0f
+                val confidence = if (maskIndex * 4 + 4 <= maskBuffer.limit()) maskBuffer.getFloat(maskIndex * 4).coerceIn(0f, 1f) else 0f
                 val t = ((confidence - 0.22f) / 0.55f).coerceIn(0f, 1f)
                 val foreground = t * t * (3f - 2f * t)
                 val bg = blurredPixels[index]

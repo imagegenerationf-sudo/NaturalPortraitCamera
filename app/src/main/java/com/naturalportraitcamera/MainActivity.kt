@@ -71,7 +71,7 @@ class MainActivity : ComponentActivity() {
                     Text("Samsung Portrait Camera", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
                     Spacer(Modifier.height(12.dp))
                     Text(
-                        "Samsung Camera খুলে Portrait Mode-এ ছবি তুলুন। ছবি তোলার পর নোটিফিকেশনের 3:4 Save বাটনে চাপ দিন।",
+                        "Samsung-এর আসল Portrait Mode-এ ছবি তুলুন—এতে ফোনের নিজস্ব Portrait blur ও ক্যামেরার প্রসেসিং অক্ষত থাকবে। Portrait Mode-এ 2x না থাকলে 1x-এই ছবি তুলুন; এই অ্যাপ জোর করে জুম বা কৃত্রিম blur যোগ করবে না। ছবি তোলার পর নোটিফিকেশনের 3:4 Save বাটনে চাপ দিন।",
                         color = Color(0xFFB8BBC3), fontSize = 14.sp, lineHeight = 22.sp
                     )
                     Spacer(Modifier.height(32.dp))

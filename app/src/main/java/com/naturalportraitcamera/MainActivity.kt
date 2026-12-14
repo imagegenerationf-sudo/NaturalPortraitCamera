@@ -8,8 +8,6 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffXfermode
-import android.graphics.RenderEffect
-import android.graphics.Shader
 import android.net.Uri
 import android.content.pm.PackageManager
 import android.hardware.camera2.CaptureRequest
@@ -343,14 +341,21 @@ class MainActivity : ComponentActivity() {
                     val buf = mask.buffer
                     buf.rewind()
                     val values = FloatArray(mask.width * mask.height)
-                    buf.get(values)
+                    buf.asFloatBuffer().get(values)
                     val pixels = IntArray(values.size) { i -> ((values[i].coerceIn(0f, 1f) * 255f).toInt() shl 24) or 0x00FFFFFF }
                     val smallMask = Bitmap.createBitmap(pixels, mask.width, mask.height, Bitmap.Config.ARGB_8888)
                     val fullMask = Bitmap.createScaledBitmap(smallMask, upright.width, upright.height, true)
-                    val blurred = Bitmap.createBitmap(upright.width, upright.height, Bitmap.Config.ARGB_8888)
-                    val blurPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-                    if (Build.VERSION.SDK_INT >= 31) blurPaint.renderEffect = RenderEffect.createBlurEffect(20f, 20f, Shader.TileMode.CLAMP)
-                    Canvas(blurred).drawBitmap(upright, 0f, 0f, blurPaint)
+                    // Build a soft background blur without relying on Paint.renderEffect,
+                    // which is not available on this Android graphics API surface.
+                    val blurScale = minOf(1f, 320f / upright.width, 320f / upright.height)
+                    val tinyBlur = Bitmap.createScaledBitmap(
+                        upright,
+                        (upright.width * blurScale).toInt().coerceAtLeast(1),
+                        (upright.height * blurScale).toInt().coerceAtLeast(1),
+                        true
+                    )
+                    val blurred = Bitmap.createScaledBitmap(tinyBlur, upright.width, upright.height, true)
+                    if (tinyBlur !== blurred) tinyBlur.recycle()
                     val foreground = Bitmap.createBitmap(upright.width, upright.height, Bitmap.Config.ARGB_8888)
                     val fgCanvas = Canvas(foreground)
                     fgCanvas.drawBitmap(upright, 0f, 0f, null)

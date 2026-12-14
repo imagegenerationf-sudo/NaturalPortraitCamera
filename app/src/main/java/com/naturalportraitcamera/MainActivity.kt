@@ -96,12 +96,11 @@ class MainActivity : ComponentActivity() {
         controls.addView(zoomRow)
         val actionRow = LinearLayout(this).apply { gravity = Gravity.CENTER }
         val flashButton = Button(this).apply {
-            text = "Flash off"
+            text = "Torch off"
             setOnClickListener {
                 flashEnabled = !flashEnabled
-                if (::imageCapture.isInitialized) imageCapture.flashMode =
-                    if (flashEnabled) ImageCapture.FLASH_MODE_ON else ImageCapture.FLASH_MODE_OFF
-                text = if (flashEnabled) "Flash on" else "Flash off"
+                camera?.cameraControl?.enableTorch(flashEnabled)
+                text = if (flashEnabled) "Torch on" else "Torch off"
             }
         }
         captureButton = Button(this).apply {

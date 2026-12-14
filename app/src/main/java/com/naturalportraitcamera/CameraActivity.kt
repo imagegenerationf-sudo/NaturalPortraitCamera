@@ -3,6 +3,8 @@ package com.naturalportraitcamera
 import android.content.ContentValues
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Paint
 import android.graphics.Matrix
 import android.graphics.drawable.GradientDrawable
 import android.hardware.camera2.CameraCharacteristics
@@ -12,6 +14,7 @@ import android.os.Bundle
 import android.provider.MediaStore
 import android.view.Gravity
 import android.view.Surface
+import android.view.View
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -36,6 +39,7 @@ import java.util.concurrent.Executors
 
 class CameraActivity : ComponentActivity() {
     private lateinit var previewView: PreviewView
+    private lateinit var ratioMask: View
     private lateinit var imageCapture: ImageCapture
     private lateinit var cameraExecutor: ExecutorService
     private var camera: Camera? = null
@@ -80,6 +84,39 @@ class CameraActivity : ComponentActivity() {
             implementationMode = PreviewView.ImplementationMode.COMPATIBLE
         }
         root.addView(previewView, FrameLayout.LayoutParams(-1, -1))
+        ratioMask = object : View(this) {
+            private val shade = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xAA000000.toInt() }
+            private val frame = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = 0xFFFFFFFF.toInt()
+                style = Paint.Style.STROKE
+                strokeWidth = dp(1).toFloat()
+            }
+            override fun onDraw(canvas: Canvas) {
+                super.onDraw(canvas)
+                if (selectedRatio == "Full" || width == 0 || height == 0) return
+                val target = if (selectedRatio == "1:1") 1f else 3f / 4f
+                val screen = width.toFloat() / height
+                val frameW: Float
+                val frameH: Float
+                if (screen < target) {
+                    frameW = width.toFloat()
+                    frameH = frameW / target
+                } else {
+                    frameH = height.toFloat()
+                    frameW = frameH * target
+                }
+                val left = (width - frameW) / 2f
+                val top = (height - frameH) / 2f
+                val right = left + frameW
+                val bottom = top + frameH
+                canvas.drawRect(0f, 0f, width.toFloat(), top, shade)
+                canvas.drawRect(0f, bottom, width.toFloat(), height.toFloat(), shade)
+                canvas.drawRect(0f, top, left, bottom, shade)
+                canvas.drawRect(right, top, width.toFloat(), bottom, shade)
+                canvas.drawRect(left, top, right, bottom, frame)
+            }
+        }.apply { isClickable = false }
+        root.addView(ratioMask, FrameLayout.LayoutParams(-1, -1))
 
         val top = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -396,6 +433,7 @@ class CameraActivity : ComponentActivity() {
 
     private fun setRatio(value: String) {
         selectedRatio = value
+        if (::ratioMask.isInitialized) ratioMask.invalidate()
         refreshRatioButtons()
         refreshCropOption()
         if (::status.isInitialized) status.text = "Rear Main  •  ${processingLabel}  •  ${selectedRatio}"
@@ -457,7 +495,7 @@ class CameraActivity : ComponentActivity() {
                 try {
                     saveSelectedRatio(file)
                     runOnUiThread {
-                        status.text = "3:4 ছবি Gallery-তে সেভ হয়েছে"
+                        status.text = "${selectedRatio} ছবি Gallery-তে সেভ হয়েছে"
                         Toast.makeText(this@CameraActivity, "ছবি সেভ হয়েছে", Toast.LENGTH_SHORT).show()
                         shutter.isEnabled = true
                     }

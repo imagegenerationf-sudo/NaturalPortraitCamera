@@ -278,19 +278,34 @@ class MainActivity : ComponentActivity() {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q)
                 put(MediaStore.Images.Media.RELATIVE_PATH, "DCIM/NaturalPortraitCamera")
         }
-        val output = ImageCapture.OutputFileOptions.Builder(
-            contentResolver, MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values
-        ).build()
         imageCapture.targetRotation = previewView.display?.rotation ?: windowManager.defaultDisplay.rotation
-        imageCapture.takePicture(output, cameraExecutor, object : ImageCapture.OnImageSavedCallback {
-            override fun onImageSaved(result: ImageCapture.OutputFileResults) {
-                val uri = result.savedUri
-                if (uri != null) {
-                    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                    contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
-                    android.util.Log.i("NaturalCamera", "Saved JPEG=${bounds.outWidth}x${bounds.outHeight}; zoom=$selectedZoom; portrait=$portraitEnabled")
+
+        // Three JPEG frames use the Samsung ISP output; RAW capture is not required.
+        captureBurstFrames(3, mutableListOf()) { frames ->
+            try {
+                if (frames.isEmpty()) throw IllegalStateException("No camera frame received")
+                val fused = if (frames.size >= 2) BurstFusion.fuse(frames) else null
+                val jpeg = fused ?: frames.first()
+                val uri = contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+                    ?: throw IllegalStateException("Cannot create photo in gallery")
+                contentResolver.openOutputStream(uri, "w")?.use { it.write(jpeg) }
+                    ?: throw IllegalStateException("Cannot write photo")
+                val orientation = try {
+                    ExifInterface(java.io.ByteArrayInputStream(frames.first()))
+                        .getAttribute(ExifInterface.TAG_ORIENTATION)
+                } catch (_: Exception) { null }
+                if (orientation != null) {
+                    contentResolver.openFileDescriptor(uri, "rw")?.use { descriptor ->
+                        ExifInterface(descriptor.fileDescriptor).apply {
+                            setAttribute(ExifInterface.TAG_ORIENTATION, orientation)
+                            saveAttributes()
+                        }
+                    }
                 }
-                if (portraitEnabled && uri != null) {
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+                android.util.Log.i("NaturalCamera", "Burst=" + frames.size + "; saved JPEG=" + bounds.outWidth + "x" + bounds.outHeight + "; zoom=" + selectedZoom + "; portrait=" + portraitEnabled)
+                if (portraitEnabled) {
                     applyAiPortrait(uri) { success ->
                         runOnUiThread {
                             captureButton.isEnabled = true
@@ -299,18 +314,41 @@ class MainActivity : ComponentActivity() {
                     }
                 } else runOnUiThread {
                     captureButton.isEnabled = true
-                    toast("Photo saved in DCIM/NaturalPortraitCamera")
+                    toast(if (frames.size >= 2) "3-frame photo saved" else "Photo saved")
                 }
-            }
-            override fun onError(exception: ImageCaptureException) {
+            } catch (e: Exception) {
                 runOnUiThread {
                     captureButton.isEnabled = true
-                    toast("Capture failed: ${exception.message}")
+                    toast("Capture failed: " + e.localizedMessage)
                 }
+            }
+        }
+    }
+
+    private fun captureBurstFrames(remaining: Int, frames: MutableList<ByteArray>, done: (List<ByteArray>) -> Unit) {
+        if (remaining <= 0) {
+            done(frames)
+            return
+        }
+        imageCapture.takePicture(cameraExecutor, object : ImageCapture.OnImageCapturedCallback() {
+            override fun onCaptureSuccess(image: androidx.camera.core.ImageProxy) {
+                try {
+                    val buffer = image.planes.first().buffer
+                    val bytes = ByteArray(buffer.remaining())
+                    buffer.get(bytes)
+                    frames.add(bytes)
+                } finally {
+                    image.close()
+                }
+                captureBurstFrames(remaining - 1, frames, done)
+            }
+
+            override fun onError(exception: ImageCaptureException) {
+                android.util.Log.w("NaturalCamera", "Burst frame failed", exception)
+                done(frames)
             }
         })
     }
-
 
     private fun applyAiPortrait(uri: Uri, done: (Boolean) -> Unit) {
         try {

@@ -251,7 +251,7 @@ class MainActivity : ComponentActivity() {
             val interop = Camera2Interop.Extender(captureBuilder)
             // Let Samsung's camera HAL/ISP render the JPEG; request quality modes.
             interop.setCaptureRequestOption(CaptureRequest.NOISE_REDUCTION_MODE, CaptureRequest.NOISE_REDUCTION_MODE_HIGH_QUALITY)
-            interop.setCaptureRequestOption(CaptureRequest.EDGE_MODE, CaptureRequest.EDGE_MODE_HIGH_QUALITY)
+            interop.setCaptureRequestOption(CaptureRequest.EDGE_MODE, CaptureRequest.EDGE_MODE_FAST)
             interop.setCaptureRequestOption(CaptureRequest.HOT_PIXEL_MODE, CaptureRequest.HOT_PIXEL_MODE_HIGH_QUALITY)
             interop.setCaptureRequestOption(CaptureRequest.SHADING_MODE, CaptureRequest.SHADING_MODE_HIGH_QUALITY)
             interop.setCaptureRequestOption(CaptureRequest.COLOR_CORRECTION_ABERRATION_MODE, CaptureRequest.COLOR_CORRECTION_ABERRATION_MODE_HIGH_QUALITY)
@@ -351,6 +351,9 @@ class MainActivity : ComponentActivity() {
 
                     // Mild chroma-only denoise reduces coloured speckle while retaining luminance detail.
                     val cleanSource = denoiseChroma(upright)
+                    // The segmenter no longer needs the full decoded source after the clean copy exists.
+                    if (upright !== source) upright.recycle()
+                    source.recycle()
 
                     // Three box-blur passes approximate a smoother Gaussian blur.
                     // Work at a bounded resolution to avoid excessive memory use on 16MP captures.
@@ -384,9 +387,7 @@ class MainActivity : ComponentActivity() {
                     canvas.restoreToCount(layer)
                     contentResolver.openOutputStream(uri, "w")?.use { output.compress(Bitmap.CompressFormat.JPEG, 100, it) } ?: throw IllegalStateException("Cannot write image")
                     output.recycle(); blurred.recycle(); fullMask.recycle(); smallMask.recycle(); cleanSource.recycle()
-                    if (work !== upright) work.recycle()
-                    if (upright !== source) upright.recycle()
-                    source.recycle()
+                    if (work !== upright && !work.isRecycled) work.recycle()
                     done(true)
                 } catch (_: Exception) { done(false) }
             }.addOnFailureListener { done(false) }
@@ -422,7 +423,7 @@ class MainActivity : ComponentActivity() {
                 val cg = (center shr 8) and 255
                 val cb = center and 255
                 val centerY = (77 * cr + 150 * cg + 29 * cb) shr 8
-                var sumCb = 0.0; var sumCr = 0.0; var total = 0.0
+                var sumCb = 0.0; var sumCr = 0.0; var sumY = 0.0; var total = 0.0
                 for (dy in -1..1) {
                     val row = when (dy) { -1 -> top; 0 -> middle; else -> bottom }
                     for (dx in -1..1) {
@@ -433,14 +434,16 @@ class MainActivity : ComponentActivity() {
                         val weight = if (edge > 28) 0.08 else 1.0 / (1.0 + edge * 0.12)
                         val yCb = -43.0 * pr - 85.0 * pg + 128.0 * pb
                         val yCr = 128.0 * pr - 107.0 * pg - 21.0 * pb
-                        sumCb += yCb * weight; sumCr += yCr * weight; total += weight
+                        sumCb += yCb * weight; sumCr += yCr * weight; sumY += py * weight; total += weight
                     }
                 }
                 val yCb = sumCb / total
                 val yCr = sumCr / total
-                val nr = (centerY + 1.402 * yCr / 256.0).toInt().coerceIn(0, 255)
-                val ng = (centerY - (0.344136 * yCb + 0.714136 * yCr) / 256.0).toInt().coerceIn(0, 255)
-                val nb = (centerY + 1.772 * yCb / 256.0).toInt().coerceIn(0, 255)
+                // Very gentle edge-aware luminance smoothing (28% neighbourhood contribution).
+                val filteredY = centerY * 0.72 + (sumY / total) * 0.28
+                val nr = (filteredY + 1.402 * yCr / 256.0).toInt().coerceIn(0, 255)
+                val ng = (filteredY - (0.344136 * yCb + 0.714136 * yCr) / 256.0).toInt().coerceIn(0, 255)
+                val nb = (filteredY + 1.772 * yCb / 256.0).toInt().coerceIn(0, 255)
                 outRow[x] = (center and -0x1000000) or (nr shl 16) or (ng shl 8) or nb
             }
             output.setPixels(outRow, 0, w, 0, y, w, 1)

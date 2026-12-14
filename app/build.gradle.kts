@@ -6,11 +6,11 @@ android {
     namespace = "com.naturalportraitcamera"
     compileSdk = 35
     defaultConfig {
-        applicationId = "com.naturalportraitcamera.v301"
+        applicationId = "com.naturalportraitcamera"
         minSdk = 26
         targetSdk = 35
-        versionCode = 5
-        versionName = "3.0.1"
+        versionCode = 1
+        versionName = "1.0.0"
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -21,4 +21,9 @@ android {
 dependencies {
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("androidx.activity:activity-ktx:1.10.0")
+    implementation("androidx.camera:camera-core:1.4.2")
+    implementation("androidx.camera:camera-camera2:1.4.2")
+    implementation("androidx.camera:camera-lifecycle:1.4.2")
+    implementation("androidx.camera:camera-view:1.4.2")
+    implementation("androidx.camera:camera-extensions:1.4.2")
 }

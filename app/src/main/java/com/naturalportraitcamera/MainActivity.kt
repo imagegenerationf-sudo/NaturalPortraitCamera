@@ -224,12 +224,6 @@ class MainActivity : ComponentActivity() {
                 provider = future.get()
                 bindCamera()
             } catch (e: Exception) {
-                        bokehAvailable = false
-                        portraitButton.text = "PORTRAIT · N/A"
-                        bindCamera()
-                    }
-                }, ContextCompat.getMainExecutor(this))
-            } catch (e: Exception) {
                 toast("Camera initialization failed: ${e.localizedMessage}")
             }
         }, ContextCompat.getMainExecutor(this))

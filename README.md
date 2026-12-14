@@ -1,26 +1,19 @@
-# Natural Portrait Camera — clean rebuild
+# Natural Portrait Camera — camera feature build
 
-Fresh Android camera implementation targeting Samsung Galaxy A53 / Android 16.
+Targets Samsung Galaxy A53 / Android 16.
 
-## Rebuild branch
-This branch starts a clean implementation and retires the previous experimental accessibility zoom helper.
+## Features in this branch
+- Rear main camera, live preview, tap-to-focus and AE/AF metering.
+- Live 1x / 2x / 3x digital zoom, limited by the camera-reported range.
+- Requests a still size near 4624 × 3468 (~16 MP), then uses the nearest supported CameraX output size. The saved JPEG is not software-upscaled.
+- Quality-priority still capture and a request for HAL high-quality noise reduction / edge processing where supported.
+- Live composition guides: head-and-shoulders, half-body and full-body framing. Guides do not crop the saved image.
+- Optional OEM CameraX Bokeh extension when the phone reports support. If unavailable, the app clearly reports that Portrait mode cannot be enabled rather than pretending a blur effect is active.
 
-## Current foundation
-- Rear-facing main camera through CameraX (Camera2 backend)
-- Live full-height preview
-- 1x / 2x / 3x zoom controls, bounded by camera-reported zoom range
-- Tap-to-focus and auto-exposure metering
-- Quality-priority JPEG capture
-- Requests a still size near 4624 × 3468 (~16 MP), with a supported-size fallback
-- Saves the camera-produced JPEG without resizing or software upscaling
-- Flash toggle
+## Hardware and image-quality limits
+This app can use only the Camera2/HAL features exposed to third-party apps. It cannot call Samsung Camera's private processing pipeline. A 16 MP output file at 2x/3x does not mean 16 MP of native optical detail; the A53 has no telephoto camera, so zoom is a crop of the main sensor. No fake upscale is applied.
 
-## Important image-quality facts
-The app uses the device camera HAL/ISP processing exposed to third-party apps. It cannot call Samsung Camera's private app pipeline or guarantee identical Stock Camera output.
+Multi-frame super-resolution and AI detail reconstruction are not implemented in this branch. OEM Bokeh availability and actual JPEG dimensions/detail/noise must be verified on the physical Galaxy A53. A successful CI build confirms compilation only, not camera quality or runtime compatibility.
 
-A 16 MP JPEG file at 2x/3x does not mean 16 MP of native optical detail. Zoom uses the main sensor crop and camera HAL. Multi-frame super-resolution and AI detail reconstruction are not implemented in this first foundation.
-
-Portrait blur is not yet enabled. Next: detect CameraX OEM Bokeh extension support on the A53, then compare it against a depth/segmentation pipeline. Do not claim Samsung-equivalent blur until tested on-device.
-
-## Build and test
-Open in Android Studio, sync Gradle, and run the app on a Galaxy A53. Verify actual saved JPEG dimensions and detail at 1x, 2x and 3x.
+## Build
+GitHub Actions builds a debug APK on pushes to this branch. Install on the target phone and test 1x/2x/3x still JPEG dimensions, focus, noise, and Portrait extension behavior.

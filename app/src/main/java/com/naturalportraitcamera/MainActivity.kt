@@ -344,43 +344,38 @@ class MainActivity : ComponentActivity() {
                     buf.asFloatBuffer().get(values)
                     val pixels = IntArray(values.size) { i -> ((values[i].coerceIn(0f, 1f) * 255f).toInt() shl 24) or 0x00FFFFFF }
                     val smallMask = Bitmap.createBitmap(pixels, mask.width, mask.height, Bitmap.Config.ARGB_8888)
-                    val fullMask = Bitmap.createScaledBitmap(smallMask, upright.width, upright.height, true)
-                    // Create a real, smooth background blur at a higher working resolution.
-                    // A 320px thumbnail enlarged to full size looks pixelated, not like lens bokeh.
+                    // Smooth only uncertain boundary pixels; keep confident foreground/background intact.
+                    val refinedMask = refineSoftMask(smallMask)
+                    val fullMask = Bitmap.createScaledBitmap(refinedMask, upright.width, upright.height, true)
+                    if (refinedMask !== smallMask) refinedMask.recycle()
+
+                    // Mild chroma-only denoise reduces coloured speckle while retaining luminance detail.
+                    val cleanSource = denoiseChroma(upright)
+
+                    // Three box-blur passes approximate a smoother Gaussian blur.
+                    // Work at a bounded resolution to avoid excessive memory use on 16MP captures.
                     val blurScale = minOf(1f, 1600f / upright.width, 1600f / upright.height)
                     val blurWidth = (upright.width * blurScale).toInt().coerceAtLeast(1)
                     val blurHeight = (upright.height * blurScale).toInt().coerceAtLeast(1)
-                    val blurInput = Bitmap.createScaledBitmap(upright, blurWidth, blurHeight, true)
-                    val blurSmall = boxBlurBitmap(blurInput, 22)
-                    val blurred = Bitmap.createScaledBitmap(blurSmall, upright.width, upright.height, true)
-                    if (blurSmall !== blurInput) blurSmall.recycle()
-                    blurInput.recycle()
+                    val blurInput = Bitmap.createScaledBitmap(cleanSource, blurWidth, blurHeight, true)
+                    var blurPass = boxBlurBitmap(blurInput, 12)
+                    repeat(2) {
+                        val next = boxBlurBitmap(blurPass, 12)
+                        if (blurPass !== blurInput) blurPass.recycle()
+                        blurPass = next
+                    }
+                    if (blurPass !== blurInput) blurInput.recycle()
+                    val blurred = Bitmap.createScaledBitmap(blurPass, upright.width, upright.height, true)
+                    blurPass.recycle()
 
                     val output = Bitmap.createBitmap(upright.width, upright.height, Bitmap.Config.ARGB_8888)
                     val canvas = Canvas(output)
-                    // Conservative natural-photo grade: restrained saturation and contrast,
-                    // gentle highlight lift, and a tiny warm-neutral balance. Applied equally
-                    // to subject and background so skin tones remain consistent.
-                    val toneMatrix = android.graphics.ColorMatrix().apply {
-                        setSaturation(1.055f)
-                        val contrast = 1.035f
-                        val brightness = 1.5f
-                        set(floatArrayOf(
-                            contrast, 0f, 0f, 0f, brightness,
-                            0f, contrast, 0f, 0f, brightness,
-                            0f, 0f, contrast, 0f, brightness,
-                            0f, 0f, 0f, 1f, 0f
-                        ))
-                        val saturationMatrix = android.graphics.ColorMatrix().apply { setSaturation(1.055f) }
-                        postConcat(saturationMatrix)
-                    }
-                    val tonePaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
-                        colorFilter = android.graphics.ColorMatrixColorFilter(toneMatrix)
-                    }
-                    canvas.drawBitmap(blurred, 0f, 0f, tonePaint)
-                    // Composite the original-resolution subject through ML Kit's soft alpha mask.
+                    // Keep the camera's original colour and tonal response; avoid artificial
+                    // saturation/contrast boosts that exaggerate sensor noise and texture artifacts.
+                    val naturalPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+                    canvas.drawBitmap(blurred, 0f, 0f, naturalPaint)
                     val layer = canvas.saveLayer(0f, 0f, upright.width.toFloat(), upright.height.toFloat(), null)
-                    canvas.drawBitmap(upright, 0f, 0f, tonePaint)
+                    canvas.drawBitmap(cleanSource, 0f, 0f, naturalPaint)
                     val maskPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
                         xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN)
                     }
@@ -388,7 +383,7 @@ class MainActivity : ComponentActivity() {
                     maskPaint.xfermode = null
                     canvas.restoreToCount(layer)
                     contentResolver.openOutputStream(uri, "w")?.use { output.compress(Bitmap.CompressFormat.JPEG, 100, it) } ?: throw IllegalStateException("Cannot write image")
-                    output.recycle(); blurred.recycle(); fullMask.recycle(); smallMask.recycle()
+                    output.recycle(); blurred.recycle(); fullMask.recycle(); smallMask.recycle(); cleanSource.recycle()
                     if (work !== upright) work.recycle()
                     if (upright !== source) upright.recycle()
                     source.recycle()
@@ -398,6 +393,84 @@ class MainActivity : ComponentActivity() {
         } catch (_: Exception) { done(false) }
     }
 
+
+
+    /**
+     * Edge-aware chroma smoothing. Luminance is kept from the center pixel, so
+     * fine facial/clothing detail is not blurred away while coloured speckle is reduced.
+     */
+    private fun denoiseChroma(input: Bitmap): Bitmap {
+        val output = input.copy(Bitmap.Config.ARGB_8888, true)
+        val w = input.width
+        val h = input.height
+        val top = IntArray(w); val middle = IntArray(w); val bottom = IntArray(w)
+        val outRow = IntArray(w)
+        fun loadRow(y: Int, dst: IntArray) = input.getPixels(dst, 0, w, 0, y.coerceIn(0, h - 1), w, 1)
+        loadRow(0, middle)
+        loadRow(1.coerceAtMost(h - 1), bottom)
+        for (y in 0 until h) {
+            if (y > 0) {
+                System.arraycopy(middle, 0, top, 0, w)
+                System.arraycopy(bottom, 0, middle, 0, w)
+                loadRow((y + 1).coerceAtMost(h - 1), bottom)
+            } else {
+                System.arraycopy(middle, 0, top, 0, w)
+            }
+            for (x in 0 until w) {
+                val center = middle[x]
+                val cr = (center shr 16) and 255
+                val cg = (center shr 8) and 255
+                val cb = center and 255
+                val centerY = (77 * cr + 150 * cg + 29 * cb) shr 8
+                var sumCb = 0.0; var sumCr = 0.0; var total = 0.0
+                for (dy in -1..1) {
+                    val row = when (dy) { -1 -> top; 0 -> middle; else -> bottom }
+                    for (dx in -1..1) {
+                        val p = row[(x + dx).coerceIn(0, w - 1)]
+                        val pr = (p shr 16) and 255; val pg = (p shr 8) and 255; val pb = p and 255
+                        val py = (77 * pr + 150 * pg + 29 * pb) shr 8
+                        val edge = kotlin.math.abs(py - centerY)
+                        val weight = if (edge > 28) 0.08 else 1.0 / (1.0 + edge * 0.12)
+                        val yCb = -43.0 * pr - 85.0 * pg + 128.0 * pb
+                        val yCr = 128.0 * pr - 107.0 * pg - 21.0 * pb
+                        sumCb += yCb * weight; sumCr += yCr * weight; total += weight
+                    }
+                }
+                val yCb = sumCb / total
+                val yCr = sumCr / total
+                val nr = (centerY + 1.402 * yCr / 256.0).toInt().coerceIn(0, 255)
+                val ng = (centerY - (0.344136 * yCb + 0.714136 * yCr) / 256.0).toInt().coerceIn(0, 255)
+                val nb = (centerY + 1.772 * yCb / 256.0).toInt().coerceIn(0, 255)
+                outRow[x] = (center and -0x1000000) or (nr shl 16) or (ng shl 8) or nb
+            }
+            output.setPixels(outRow, 0, w, 0, y, w, 1)
+        }
+        return output
+    }
+
+    /** Softens only the uncertain segmentation boundary to reduce cut-out halos. */
+    private fun refineSoftMask(mask: Bitmap): Bitmap {
+        val w = mask.width; val h = mask.height
+        val src = IntArray(w * h)
+        val dst = IntArray(w * h)
+        mask.getPixels(src, 0, w, 0, 0, w, h)
+        for (y in 0 until h) for (x in 0 until w) {
+            val i = y * w + x
+            val alpha = (src[i] ushr 24) and 255
+            if (alpha in 24..231) {
+                var sum = 0; var count = 0
+                for (dy in -1..1) for (dx in -1..1) {
+                    val xx = (x + dx).coerceIn(0, w - 1)
+                    val yy = (y + dy).coerceIn(0, h - 1)
+                    sum += (src[yy * w + xx] ushr 24) and 255
+                    count++
+                }
+                val softened = (alpha * 0.55f + (sum.toFloat() / count) * 0.45f).toInt().coerceIn(0, 255)
+                dst[i] = (softened shl 24) or 0x00FFFFFF
+            } else dst[i] = src[i]
+        }
+        return Bitmap.createBitmap(dst, w, h, Bitmap.Config.ARGB_8888)
+    }
 
     /**
      * Separable box blur on a reduced-resolution bitmap. Three passes approximate

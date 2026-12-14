@@ -345,22 +345,17 @@ class MainActivity : ComponentActivity() {
                     val pixels = IntArray(values.size) { i -> ((values[i].coerceIn(0f, 1f) * 255f).toInt() shl 24) or 0x00FFFFFF }
                     val smallMask = Bitmap.createBitmap(pixels, mask.width, mask.height, Bitmap.Config.ARGB_8888)
                     val fullMask = Bitmap.createScaledBitmap(smallMask, upright.width, upright.height, true)
-                    // Build a soft background blur without relying on Paint.renderEffect,
-                    // which is not available on this Android graphics API surface.
-                    val blurScale = minOf(1f, 320f / upright.width, 320f / upright.height)
-                    val tinyBlur = Bitmap.createScaledBitmap(
-                        upright,
-                        (upright.width * blurScale).toInt().coerceAtLeast(1),
-                        (upright.height * blurScale).toInt().coerceAtLeast(1),
-                        true
-                    )
-                    val blurred = Bitmap.createScaledBitmap(tinyBlur, upright.width, upright.height, true)
-                    if (tinyBlur !== blurred) tinyBlur.recycle()
-                    val foreground = Bitmap.createBitmap(upright.width, upright.height, Bitmap.Config.ARGB_8888)
-                    val fgCanvas = Canvas(foreground)
-                    fgCanvas.drawBitmap(upright, 0f, 0f, null)
-                    val maskPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN) }
-                    fgCanvas.drawBitmap(fullMask, 0f, 0f, maskPaint)
+                    // Create a real, smooth background blur at a higher working resolution.
+                    // A 320px thumbnail enlarged to full size looks pixelated, not like lens bokeh.
+                    val blurScale = minOf(1f, 1600f / upright.width, 1600f / upright.height)
+                    val blurWidth = (upright.width * blurScale).toInt().coerceAtLeast(1)
+                    val blurHeight = (upright.height * blurScale).toInt().coerceAtLeast(1)
+                    val blurInput = Bitmap.createScaledBitmap(upright, blurWidth, blurHeight, true)
+                    val blurSmall = boxBlurBitmap(blurInput, 22)
+                    val blurred = Bitmap.createScaledBitmap(blurSmall, upright.width, upright.height, true)
+                    if (blurSmall !== blurInput) blurSmall.recycle()
+                    blurInput.recycle()
+
                     val output = Bitmap.createBitmap(upright.width, upright.height, Bitmap.Config.ARGB_8888)
                     val canvas = Canvas(output)
                     // Conservative natural-photo grade: restrained saturation and contrast,
@@ -383,9 +378,17 @@ class MainActivity : ComponentActivity() {
                         colorFilter = android.graphics.ColorMatrixColorFilter(toneMatrix)
                     }
                     canvas.drawBitmap(blurred, 0f, 0f, tonePaint)
-                    canvas.drawBitmap(foreground, 0f, 0f, tonePaint)
+                    // Composite the original-resolution subject through ML Kit's soft alpha mask.
+                    val layer = canvas.saveLayer(0f, 0f, upright.width.toFloat(), upright.height.toFloat(), null)
+                    canvas.drawBitmap(upright, 0f, 0f, tonePaint)
+                    val maskPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+                        xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN)
+                    }
+                    canvas.drawBitmap(fullMask, 0f, 0f, maskPaint)
+                    maskPaint.xfermode = null
+                    canvas.restoreToCount(layer)
                     contentResolver.openOutputStream(uri, "w")?.use { output.compress(Bitmap.CompressFormat.JPEG, 100, it) } ?: throw IllegalStateException("Cannot write image")
-                    output.recycle(); foreground.recycle(); blurred.recycle(); fullMask.recycle(); smallMask.recycle()
+                    output.recycle(); blurred.recycle(); fullMask.recycle(); smallMask.recycle()
                     if (work !== upright) work.recycle()
                     if (upright !== source) upright.recycle()
                     source.recycle()
@@ -393,6 +396,68 @@ class MainActivity : ComponentActivity() {
                 } catch (_: Exception) { done(false) }
             }.addOnFailureListener { done(false) }
         } catch (_: Exception) { done(false) }
+    }
+
+
+    /**
+     * Separable box blur on a reduced-resolution bitmap. Three passes approximate
+     * a smoother Gaussian lens blur while keeping memory use bounded on mid-range phones.
+     */
+    private fun boxBlurBitmap(input: Bitmap, radius: Int): Bitmap {
+        val width = input.width
+        val height = input.height
+        val count = width * height
+        val src = IntArray(count)
+        input.getPixels(src, 0, width, 0, 0, width, height)
+        var a = IntArray(count)
+        var b = IntArray(count)
+        val window = radius * 2 + 1
+
+        // Horizontal pass with clamped edges.
+        for (y in 0 until height) {
+            var sumR = 0L; var sumG = 0L; var sumB = 0L
+            for (k in -radius..radius) {
+                val p = src[y * width + k.coerceIn(0, width - 1)]
+                sumR += (p shr 16) and 255; sumG += (p shr 8) and 255; sumB += p and 255
+            }
+            for (x in 0 until width) {
+                val i = y * width + x
+                a[i] = (0xFF shl 24) or
+                    (((sumR / window).toInt().coerceIn(0, 255)) shl 16) or
+                    (((sumG / window).toInt().coerceIn(0, 255)) shl 8) or
+                    (sumB / window).toInt().coerceIn(0, 255)
+                val remove = src[y * width + (x - radius).coerceIn(0, width - 1)]
+                val add = src[y * width + (x + radius + 1).coerceIn(0, width - 1)]
+                sumR += ((add shr 16) and 255) - ((remove shr 16) and 255)
+                sumG += ((add shr 8) and 255) - ((remove shr 8) and 255)
+                sumB += (add and 255) - (remove and 255)
+            }
+        }
+
+        // Vertical pass.
+        for (x in 0 until width) {
+            var sumR = 0L; var sumG = 0L; var sumB = 0L
+            for (k in -radius..radius) {
+                val p = a[k.coerceIn(0, height - 1) * width + x]
+                sumR += (p shr 16) and 255; sumG += (p shr 8) and 255; sumB += p and 255
+            }
+            for (y in 0 until height) {
+                val i = y * width + x
+                b[i] = (0xFF shl 24) or
+                    (((sumR / window).toInt().coerceIn(0, 255)) shl 16) or
+                    (((sumG / window).toInt().coerceIn(0, 255)) shl 8) or
+                    (sumB / window).toInt().coerceIn(0, 255)
+                val remove = a[(y - radius).coerceIn(0, height - 1) * width + x]
+                val add = a[(y + radius + 1).coerceIn(0, height - 1) * width + x]
+                sumR += ((add shr 16) and 255) - ((remove shr 16) and 255)
+                sumG += ((add shr 8) and 255) - ((remove shr 8) and 255)
+                sumB += (add and 255) - (remove and 255)
+            }
+        }
+        val result = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        result.setPixels(b, 0, width, 0, 0, width, height)
+        a = IntArray(0); b = IntArray(0)
+        return result
     }
 
     private fun toast(message: String) = Toast.makeText(this, message, Toast.LENGTH_SHORT).show()

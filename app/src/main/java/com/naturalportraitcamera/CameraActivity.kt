@@ -337,13 +337,12 @@ class CameraActivity : ComponentActivity() {
                     try {
                         extensionsManager = extFuture.get()
                         val back = CameraSelector.DEFAULT_BACK_CAMERA
-                        portraitAvailable = extensionsManager?.isExtensionAvailable(back, ExtensionMode.BOKEH) == true
-                        portraitEnabled = portraitAvailable
+                        // Portrait blur uses our own on-device segmentation, independent of OEM Bokeh extension.
+                        portraitAvailable = true
                         refreshPortraitButton()
                         bindCamera()
                     } catch (_: Exception) {
-                        portraitAvailable = false
-                        portraitEnabled = false
+                        portraitAvailable = true
                         refreshPortraitButton()
                         bindCamera()
                     }

@@ -58,7 +58,7 @@ class PortraitImageProcessor {
                 val mx = min(maskWidth - 1, (x * scaleX).toInt())
                 val index = y * source.width + x
                 val maskIndex = my * maskWidth + mx
-                val confidence = if (maskIndex < maskBuffer.limit()) maskBuffer.get(maskIndex).coerceIn(0f, 1f) else 0f
+                val confidence = if (maskIndex < maskBuffer.limit()) ((maskBuffer.get(maskIndex).toInt() and 0xFF) / 255f).coerceIn(0f, 1f) else 0f
                 val t = ((confidence - 0.22f) / 0.55f).coerceIn(0f, 1f)
                 val foreground = t * t * (3f - 2f * t)
                 val bg = blurredPixels[index]

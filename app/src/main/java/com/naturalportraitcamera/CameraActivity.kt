@@ -394,7 +394,38 @@ class CameraActivity : ComponentActivity() {
         refreshZoomButtons()
     }
 
-    private fun setRatio(value: String) {\n        selectedRatio = value\n        refreshRatioButtons()\n        refreshCropOption()\n        if (::status.isInitialized) status.text = "Rear Main  •  ${processingLabel}  •  ${selectedRatio}"\n    }\n\n    private fun refreshRatioButtons() {\n        if (!::ratioButtons.isInitialized) return\n        ratioButtons.forEachIndexed { index, button ->\n            val active = listOf("1:1", "3:4", "Full")[index] == selectedRatio\n            button.background = pill(if (active) -1 else 0x55333333, if (active) -1 else 0x44FFFFFF)\n            button.setTextColor(if (active) 0xFF111111.toInt() else -1)\n            button.typeface = if (active) android.graphics.Typeface.DEFAULT_BOLD else android.graphics.Typeface.DEFAULT\n        }\n    }\n\n    private fun refreshCropOption() {\n        if (!::cropOption.isInitialized) return\n        cropOption.text = if (cropFullTo3x4) "✓  Full photo → 3:4 crop  (Optional: ON)" else "＋  Full photo → 3:4 crop  (Optional: OFF)"\n        cropOption.visibility = if (selectedRatio == "Full") android.view.View.VISIBLE else android.view.View.GONE\n        cropOption.setTextColor(if (cropFullTo3x4) 0xFFFFFFFF.toInt() else 0xFFBFC4CC.toInt())\n    }\n\n    private fun refreshFlashButton() {\n        if (!::flashButton.isInitialized) return\n        flashButton.text = if (flashEnabled) "⚡ ON" else "⚡ OFF"\n        flashButton.background = pill(if (flashEnabled) 0xCCFFFFFF.toInt() else 0x66000000)\n        flashButton.setTextColor(if (flashEnabled) 0xFF111111.toInt() else -1)\n    }\n\n    private fun refreshZoomButtons() {
+    private fun setRatio(value: String) {
+        selectedRatio = value
+        refreshRatioButtons()
+        refreshCropOption()
+        if (::status.isInitialized) status.text = "Rear Main  •  ${processingLabel}  •  ${selectedRatio}"
+    }
+
+    private fun refreshRatioButtons() {
+        if (!::ratioButtons.isInitialized) return
+        ratioButtons.forEachIndexed { index, button ->
+            val active = listOf("1:1", "3:4", "Full")[index] == selectedRatio
+            button.background = pill(if (active) -1 else 0x55333333, if (active) -1 else 0x44FFFFFF)
+            button.setTextColor(if (active) 0xFF111111.toInt() else -1)
+            button.typeface = if (active) android.graphics.Typeface.DEFAULT_BOLD else android.graphics.Typeface.DEFAULT
+        }
+    }
+
+    private fun refreshCropOption() {
+        if (!::cropOption.isInitialized) return
+        cropOption.text = if (cropFullTo3x4) "✓  Full photo → 3:4 crop  (Optional: ON)" else "＋  Full photo → 3:4 crop  (Optional: OFF)"
+        cropOption.visibility = if (selectedRatio == "Full") android.view.View.VISIBLE else android.view.View.GONE
+        cropOption.setTextColor(if (cropFullTo3x4) 0xFFFFFFFF.toInt() else 0xFFBFC4CC.toInt())
+    }
+
+    private fun refreshFlashButton() {
+        if (!::flashButton.isInitialized) return
+        flashButton.text = if (flashEnabled) "⚡ ON" else "⚡ OFF"
+        flashButton.background = pill(if (flashEnabled) 0xCCFFFFFF.toInt() else 0x66000000)
+        flashButton.setTextColor(if (flashEnabled) 0xFF111111.toInt() else -1)
+    }
+
+    private fun refreshZoomButtons() {
         if (!::zoomButtons.isInitialized) return
         val max = camera?.cameraInfo?.zoomState?.value?.maxZoomRatio ?: 3f
         zoomButtons.forEachIndexed { index, button ->

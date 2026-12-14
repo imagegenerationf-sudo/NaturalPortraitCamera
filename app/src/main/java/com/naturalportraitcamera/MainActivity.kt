@@ -363,9 +363,28 @@ class MainActivity : ComponentActivity() {
                     fgCanvas.drawBitmap(fullMask, 0f, 0f, maskPaint)
                     val output = Bitmap.createBitmap(upright.width, upright.height, Bitmap.Config.ARGB_8888)
                     val canvas = Canvas(output)
-                    canvas.drawBitmap(blurred, 0f, 0f, null)
-                    canvas.drawBitmap(foreground, 0f, 0f, null)
-                    contentResolver.openOutputStream(uri, "w")?.use { output.compress(Bitmap.CompressFormat.JPEG, 96, it) } ?: throw IllegalStateException("Cannot write image")
+                    // Conservative natural-photo grade: restrained saturation and contrast,
+                    // gentle highlight lift, and a tiny warm-neutral balance. Applied equally
+                    // to subject and background so skin tones remain consistent.
+                    val toneMatrix = android.graphics.ColorMatrix().apply {
+                        setSaturation(1.055f)
+                        val contrast = 1.035f
+                        val brightness = 1.5f
+                        set(floatArrayOf(
+                            contrast, 0f, 0f, 0f, brightness,
+                            0f, contrast, 0f, 0f, brightness,
+                            0f, 0f, contrast, 0f, brightness,
+                            0f, 0f, 0f, 1f, 0f
+                        ))
+                        val saturationMatrix = android.graphics.ColorMatrix().apply { setSaturation(1.055f) }
+                        postConcat(saturationMatrix)
+                    }
+                    val tonePaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+                        colorFilter = android.graphics.ColorMatrixColorFilter(toneMatrix)
+                    }
+                    canvas.drawBitmap(blurred, 0f, 0f, tonePaint)
+                    canvas.drawBitmap(foreground, 0f, 0f, tonePaint)
+                    contentResolver.openOutputStream(uri, "w")?.use { output.compress(Bitmap.CompressFormat.JPEG, 100, it) } ?: throw IllegalStateException("Cannot write image")
                     output.recycle(); foreground.recycle(); blurred.recycle(); fullMask.recycle(); smallMask.recycle()
                     if (work !== upright) work.recycle()
                     if (upright !== source) upright.recycle()

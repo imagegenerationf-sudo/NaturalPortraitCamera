@@ -2,6 +2,15 @@ package com.naturalportraitcamera
 
 import android.Manifest
 import android.content.ContentValues
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffXfermode
+import android.graphics.RenderEffect
+import android.graphics.Shader
+import android.net.Uri
 import android.content.pm.PackageManager
 import android.hardware.camera2.CaptureRequest
 import android.os.Build
@@ -31,6 +40,10 @@ import androidx.camera.extensions.ExtensionsManager
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.core.content.ContextCompat
+import androidx.exifinterface.media.ExifInterface
+import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.segmentation.Segmentation
+import com.google.mlkit.vision.segmentation.selfie.SelfieSegmenterOptions
 import java.text.SimpleDateFormat
 import java.util.Locale
 import java.util.concurrent.ExecutorService
@@ -57,6 +70,7 @@ class MainActivity : ComponentActivity() {
     private var guidesEnabled = true
     private var selectedZoom = 1f
     private var bokehAvailable = false
+    private val segmenter by lazy { Segmentation.getClient(SelfieSegmenterOptions.Builder().setDetectorMode(SelfieSegmenterOptions.SINGLE_IMAGE_MODE).build()) }
     private var framingMode = 0 // 0 = head/shoulders, 1 = half body, 2 = full body
 
     private val permissionLauncher =
@@ -163,8 +177,10 @@ class MainActivity : ComponentActivity() {
             text = "PORTRAIT · OFF"; textSize = 11f; gravity = Gravity.CENTER; setTextColor(-1)
             background = pillBackground(0xFF293239.toInt(), 18f)
             setOnClickListener {
-                if (!bokehAvailable) toast("এই ফোনে CameraX Bokeh extension পাওয়া যায়নি।")
-                else { portraitEnabled = !portraitEnabled; bindCamera() }
+                portraitEnabled = !portraitEnabled
+                text = if (portraitEnabled) "PORTRAIT · ON" else "PORTRAIT · OFF"
+                setTextColor(if (portraitEnabled) 0xFF8EF0B0.toInt() else -1)
+                toast(if (portraitEnabled) "AI Portrait চালু" else "Portrait বন্ধ")
             }
         }
         guideButton = TextView(this).apply {
@@ -206,17 +222,8 @@ class MainActivity : ComponentActivity() {
         future.addListener({
             try {
                 provider = future.get()
-                val baseSelector = CameraSelector.DEFAULT_BACK_CAMERA
-                val managerFuture = ExtensionsManager.getInstanceAsync(this, provider!!)
-                managerFuture.addListener({
-                    try {
-                        extensionsManager = managerFuture.get()
-                        bokehAvailable = extensionsManager!!.isExtensionAvailable(
-                            baseSelector, ExtensionMode.BOKEH
-                        )
-                        portraitButton.text = if (bokehAvailable) "PORTRAIT · OFF" else "PORTRAIT · N/A"
-                        bindCamera()
-                    } catch (e: Exception) {
+                bindCamera()
+            } catch (e: Exception) {
                         bokehAvailable = false
                         portraitButton.text = "PORTRAIT · N/A"
                         bindCamera()
@@ -230,13 +237,7 @@ class MainActivity : ComponentActivity() {
 
     private fun bindCamera() {
         val cameraProvider = provider ?: return
-        val baseSelector = CameraSelector.DEFAULT_BACK_CAMERA
-        val selector = try {
-            if (portraitEnabled && bokehAvailable) {
-                extensionsManager?.getExtensionEnabledCameraSelector(baseSelector, ExtensionMode.BOKEH)
-                    ?: baseSelector
-            } else baseSelector
-        } catch (_: Exception) { baseSelector }
+        val selector = CameraSelector.DEFAULT_BACK_CAMERA
 
         val preview = Preview.Builder().build().also {
             it.setSurfaceProvider(previewView.surfaceProvider)
@@ -304,7 +305,15 @@ class MainActivity : ComponentActivity() {
         imageCapture.targetRotation = previewView.display?.rotation ?: windowManager.defaultDisplay.rotation
         imageCapture.takePicture(output, cameraExecutor, object : ImageCapture.OnImageSavedCallback {
             override fun onImageSaved(result: ImageCapture.OutputFileResults) {
-                runOnUiThread {
+                val uri = result.savedUri
+                if (portraitEnabled && uri != null) {
+                    applyAiPortrait(uri) { success ->
+                        runOnUiThread {
+                            captureButton.isEnabled = true
+                            toast(if (success) "AI Portrait photo saved" else "ছবি সেভ হয়েছে; Portrait blur করা যায়নি")
+                        }
+                    }
+                } else runOnUiThread {
                     captureButton.isEnabled = true
                     toast("Photo saved in DCIM/NaturalPortraitCamera")
                 }
@@ -316,6 +325,56 @@ class MainActivity : ComponentActivity() {
                 }
             }
         })
+    }
+
+
+    private fun applyAiPortrait(uri: Uri, done: (Boolean) -> Unit) {
+        try {
+            val source = contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) } ?: run { done(false); return }
+            val exif = contentResolver.openInputStream(uri)?.use { ExifInterface(it) }
+            val orientation = exif?.getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL) ?: ExifInterface.ORIENTATION_NORMAL
+            val matrix = android.graphics.Matrix()
+            when (orientation) {
+                ExifInterface.ORIENTATION_ROTATE_90 -> matrix.postRotate(90f)
+                ExifInterface.ORIENTATION_ROTATE_180 -> matrix.postRotate(180f)
+                ExifInterface.ORIENTATION_ROTATE_270 -> matrix.postRotate(270f)
+                ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> matrix.preScale(-1f, 1f)
+                ExifInterface.ORIENTATION_FLIP_VERTICAL -> matrix.preScale(1f, -1f)
+            }
+            val upright = if (matrix.isIdentity) source else Bitmap.createBitmap(source, 0, 0, source.width, source.height, matrix, true)
+            val scale = minOf(1f, 1280f / upright.width, 1280f / upright.height)
+            val work = if (scale < 1f) Bitmap.createScaledBitmap(upright, (upright.width * scale).toInt().coerceAtLeast(1), (upright.height * scale).toInt().coerceAtLeast(1), true) else upright
+            segmenter.process(InputImage.fromBitmap(work, 0)).addOnSuccessListener { mask ->
+                try {
+                    val buf = mask.buffer
+                    buf.rewind()
+                    val values = FloatArray(mask.width * mask.height)
+                    buf.get(values)
+                    val pixels = IntArray(values.size) { i -> ((values[i].coerceIn(0f, 1f) * 255f).toInt() shl 24) or 0x00FFFFFF }
+                    val smallMask = Bitmap.createBitmap(pixels, mask.width, mask.height, Bitmap.Config.ARGB_8888)
+                    val fullMask = Bitmap.createScaledBitmap(smallMask, upright.width, upright.height, true)
+                    val blurred = Bitmap.createBitmap(upright.width, upright.height, Bitmap.Config.ARGB_8888)
+                    val blurPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+                    if (Build.VERSION.SDK_INT >= 31) blurPaint.renderEffect = RenderEffect.createBlurEffect(20f, 20f, Shader.TileMode.CLAMP)
+                    Canvas(blurred).drawBitmap(upright, 0f, 0f, blurPaint)
+                    val foreground = Bitmap.createBitmap(upright.width, upright.height, Bitmap.Config.ARGB_8888)
+                    val fgCanvas = Canvas(foreground)
+                    fgCanvas.drawBitmap(upright, 0f, 0f, null)
+                    val maskPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN) }
+                    fgCanvas.drawBitmap(fullMask, 0f, 0f, maskPaint)
+                    val output = Bitmap.createBitmap(upright.width, upright.height, Bitmap.Config.ARGB_8888)
+                    val canvas = Canvas(output)
+                    canvas.drawBitmap(blurred, 0f, 0f, null)
+                    canvas.drawBitmap(foreground, 0f, 0f, null)
+                    contentResolver.openOutputStream(uri, "w")?.use { output.compress(Bitmap.CompressFormat.JPEG, 96, it) } ?: throw IllegalStateException("Cannot write image")
+                    output.recycle(); foreground.recycle(); blurred.recycle(); fullMask.recycle(); smallMask.recycle()
+                    if (work !== upright) work.recycle()
+                    if (upright !== source) upright.recycle()
+                    source.recycle()
+                    done(true)
+                } catch (_: Exception) { done(false) }
+            }.addOnFailureListener { done(false) }
+        } catch (_: Exception) { done(false) }
     }
 
     private fun toast(message: String) = Toast.makeText(this, message, Toast.LENGTH_SHORT).show()

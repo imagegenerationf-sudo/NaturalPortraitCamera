@@ -549,3 +549,8 @@ class CameraActivity : ComponentActivity() {
         else Bitmap.createBitmap(bitmap, (width - cropWidth) / 2, (height - cropHeight) / 2, cropWidth, cropHeight)
     }
 
+    private fun rotate(bitmap: Bitmap, degrees: Float): Bitmap {
+        val matrix = Matrix().apply { postRotate(degrees) }
+        return Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
+    }
+}

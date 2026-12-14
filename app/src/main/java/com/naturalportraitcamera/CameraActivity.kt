@@ -46,9 +46,13 @@ class CameraActivity : ComponentActivity() {
     private var cameraProvider: ProcessCameraProvider? = null
     private var extensionsManager: ExtensionsManager? = null
     private var zoom = 1f
-    private var portraitAvailable = false
+    private var portraitAvailable = true
     private var portraitEnabled = false
+    private var hdrEnabled = true
+    private var noiseReductionEnabled = true
+    private var edgeEnhancementEnabled = true
     private var processingLabel = "Camera HAL Auto"
+    private val portraitProcessor by lazy { PortraitImageProcessor() }
     private var selectedRatio = "3:4"
     private var cropFullTo3x4 = false
     private var flashEnabled = false
@@ -252,14 +256,8 @@ class CameraActivity : ComponentActivity() {
             setTextColor(-1)
             background = pill(0x55333333, 0x66FFFFFF)
             setOnClickListener {
-                if (portraitAvailable) {
-                    portraitEnabled = !portraitEnabled
-                    bindCamera()
-                } else {
-                    Toast.makeText(this@CameraActivity,
-                        "এই ফোনে CameraX Portrait/Bokeh extension পাওয়া যায়নি।",
-                        Toast.LENGTH_LONG).show()
-                }
+                portraitEnabled = !portraitEnabled
+                refreshPortraitButton()
             }
         }
         portraitColumn.addView(portraitButton)
@@ -284,12 +282,30 @@ class CameraActivity : ComponentActivity() {
             gravity = Gravity.CENTER
         }
         right.addView(TextView(this).apply {
-            text = "HDR"
+            text = "HDR: ON"
             textSize = 11f
             gravity = Gravity.CENTER
             setTextColor(0xFFE6E8EC.toInt())
             setPadding(dp(13), dp(10), dp(13), dp(10))
             background = pill(0x55333333, 0x66FFFFFF)
+            setOnClickListener {
+                hdrEnabled = !hdrEnabled
+                text = if (hdrEnabled) "HDR: ON" else "HDR: OFF"
+                bindCamera()
+            }
+        })
+        right.addView(TextView(this).apply {
+            text = "NR + EDGE: ON"
+            textSize = 10f
+            gravity = Gravity.CENTER
+            setTextColor(0xFFE6E8EC.toInt())
+            setPadding(dp(8), dp(8), dp(8), dp(8))
+            setOnClickListener {
+                noiseReductionEnabled = !noiseReductionEnabled
+                edgeEnhancementEnabled = noiseReductionEnabled
+                text = if (noiseReductionEnabled) "NR + EDGE: ON" else "NR + EDGE: OFF"
+                bindCamera()
+            }
         })
         controls.addView(right, LinearLayout.LayoutParams(0, -2, 1f))
         bottom.addView(controls)
@@ -342,10 +358,8 @@ class CameraActivity : ComponentActivity() {
         val provider = cameraProvider ?: return
         try {
             val baseSelector = CameraSelector.DEFAULT_BACK_CAMERA
-            val selector = if (portraitEnabled && portraitAvailable) {
-                extensionsManager?.getExtensionEnabledCameraSelector(baseSelector, ExtensionMode.BOKEH)
-                    ?: baseSelector
-            } else baseSelector
+            // Always capture from the rear main camera; portrait blur is applied after capture.
+            val selector = baseSelector
 
             val preview = Preview.Builder().build().also {
                 it.surfaceProvider = previewView.surfaceProvider
@@ -357,10 +371,7 @@ class CameraActivity : ComponentActivity() {
 
             // Use only Camera2 modes explicitly advertised by this camera.
             // Keep the vendor BOKEH extension in control when portrait mode is active.
-            processingLabel = if (portraitEnabled && portraitAvailable) {
-                "Device Bokeh"
-            } else {
-                try {
+            processingLabel = try {
                     val info = Camera2CameraInfo.from(provider.getCameraInfo(selector))
                     val sceneModes = info.getCameraCharacteristic(
                         CameraCharacteristics.CONTROL_AVAILABLE_SCENE_MODES
@@ -372,7 +383,7 @@ class CameraActivity : ComponentActivity() {
                         CameraCharacteristics.EDGE_AVAILABLE_EDGE_MODES
                     )?.toSet().orEmpty()
                     val extender = Camera2Interop.Extender(captureBuilder)
-                    if (CaptureRequest.CONTROL_SCENE_MODE_HDR in sceneModes) {
+                    if (hdrEnabled && CaptureRequest.CONTROL_SCENE_MODE_HDR in sceneModes) {
                         extender.setCaptureRequestOption(
                             CaptureRequest.CONTROL_MODE,
                             CaptureRequest.CONTROL_MODE_USE_SCENE_MODE
@@ -387,27 +398,26 @@ class CameraActivity : ComponentActivity() {
                             CaptureRequest.CONTROL_MODE_AUTO
                         )
                     }
-                    if (CaptureRequest.NOISE_REDUCTION_MODE_HIGH_QUALITY in noiseModes) {
+                    if (noiseReductionEnabled && CaptureRequest.NOISE_REDUCTION_MODE_HIGH_QUALITY in noiseModes) {
                         extender.setCaptureRequestOption(
                             CaptureRequest.NOISE_REDUCTION_MODE,
                             CaptureRequest.NOISE_REDUCTION_MODE_HIGH_QUALITY
                         )
                     }
-                    if (CaptureRequest.EDGE_MODE_HIGH_QUALITY in edgeModes) {
+                    if (edgeEnhancementEnabled && CaptureRequest.EDGE_MODE_HIGH_QUALITY in edgeModes) {
                         extender.setCaptureRequestOption(
                             CaptureRequest.EDGE_MODE,
                             CaptureRequest.EDGE_MODE_HIGH_QUALITY
                         )
                     }
-                    if (CaptureRequest.CONTROL_SCENE_MODE_HDR in sceneModes) {
-                        "HDR Scene + HQ NR/Edge"
-                    } else {
-                        "HAL Auto + HQ NR/Edge"
+                    buildString {
+                        append(if (hdrEnabled && CaptureRequest.CONTROL_SCENE_MODE_HDR in sceneModes) "HDR Scene" else "HDR Auto")
+                        append(if (noiseReductionEnabled && CaptureRequest.NOISE_REDUCTION_MODE_HIGH_QUALITY in noiseModes) " + HQ NR" else " + NR Auto")
+                        append(if (edgeEnhancementEnabled && CaptureRequest.EDGE_MODE_HIGH_QUALITY in edgeModes) " + HQ Edge" else " + Edge Auto")
                     }
                 } catch (_: Exception) {
-                    "Camera HAL Auto"
+                    "Camera HAL Auto (device modes unavailable)"
                 }
-            }
             imageCapture = captureBuilder.build().also { it.flashMode = if (flashEnabled) ImageCapture.FLASH_MODE_ON else ImageCapture.FLASH_MODE_OFF }
 
             provider.unbindAll()
@@ -477,12 +487,8 @@ class CameraActivity : ComponentActivity() {
 
     private fun refreshPortraitButton() {
         if (!::portraitButton.isInitialized) return
-        portraitButton.text = when {
-            !portraitAvailable -> "Portrait Blur: not supported on this device"
-            portraitEnabled -> "Portrait Blur: ON"
-            else -> "Portrait Blur: OFF"
-        }
-        portraitButton.alpha = if (portraitAvailable) 1f else .65f
+        portraitButton.text = if (portraitEnabled) "Portrait Blur: ON" else "Portrait Blur: OFF"
+        portraitButton.alpha = 1f
     }
 
     private fun takePhoto() {
@@ -525,12 +531,15 @@ class CameraActivity : ComponentActivity() {
         val exif = ExifInterface(file.absolutePath)
         val orientation = exif.getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
         val source = BitmapFactory.decodeFile(file.absolutePath) ?: error("Image decode failed")
-        val bitmap = when (orientation) {
+        val oriented = when (orientation) {
             ExifInterface.ORIENTATION_ROTATE_90 -> rotate(source, 90f)
             ExifInterface.ORIENTATION_ROTATE_180 -> rotate(source, 180f)
             ExifInterface.ORIENTATION_ROTATE_270 -> rotate(source, 270f)
             else -> source
         }
+        val bitmap = if (portraitEnabled) {
+            try { portraitProcessor.applyPortraitBlur(oriented) } catch (_: Exception) { oriented }
+        } else oriented
         try {
             val cropRatio = when (selectedRatio) {
                 "1:1" -> 1f
@@ -565,7 +574,8 @@ class CameraActivity : ComponentActivity() {
                 if (output !== bitmap) output.recycle()
             }
         } finally {
-            if (bitmap !== source) bitmap.recycle()
+            if (bitmap !== oriented) bitmap.recycle()
+            if (oriented !== source) oriented.recycle()
             source.recycle()
         }
     }

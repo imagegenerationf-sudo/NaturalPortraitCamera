@@ -45,7 +45,6 @@ class MainActivity : ComponentActivity() {
     private lateinit var previewView: PreviewView
     private lateinit var imageCapture: ImageCapture
     private lateinit var cameraExecutor: ExecutorService
-    private lateinit var zoomLabel: TextView
     private lateinit var captureButton: Button
     private lateinit var portraitButton: TextView
     private lateinit var guideButton: TextView
@@ -284,9 +283,9 @@ class MainActivity : ComponentActivity() {
         val currentCamera = camera ?: return
         val state = currentCamera.cameraInfo.zoomState.value ?: return
         val applied = factor.coerceIn(state.minZoomRatio, state.maxZoomRatio)
+        // Zoom chips are the only zoom UI; no zoomLabel view is created.
+        // Avoid touching an uninitialized lateinit view when a zoom chip is tapped.
         currentCamera.cameraControl.setZoomRatio(applied)
-        zoomLabel.text = if (applied == applied.toInt().toFloat())
-            "${applied.toInt()}x" else String.format(Locale.US, "%.1fx", applied)
     }
 
     private fun capturePhoto() {

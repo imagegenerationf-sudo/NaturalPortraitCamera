@@ -74,11 +74,14 @@ class MainActivity : ComponentActivity() {
         else permissionLauncher.launch(Manifest.permission.CAMERA)
     }
 
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+
+    private fun pillBackground(color: Int, radius: Float = 24f): android.graphics.drawable.GradientDrawable =
+        android.graphics.drawable.GradientDrawable().apply { setColor(color); cornerRadius = dp(radius.toInt()).toFloat() }
+
     private fun buildCameraUi() {
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setBackgroundColor(0xFF080808.toInt())
-        }
+        val root = FrameLayout(this).apply { setBackgroundColor(0xFF050607.toInt()) }
+        val column = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(0xFF050607.toInt()) }
         val previewFrame = FrameLayout(this)
         previewView = PreviewView(this).apply {
             implementationMode = PreviewView.ImplementationMode.COMPATIBLE
@@ -86,83 +89,116 @@ class MainActivity : ComponentActivity() {
             setOnTouchListener { _, event ->
                 if (event.action == MotionEvent.ACTION_UP) {
                     val point = previewView.meteringPointFactory.createPoint(event.x, event.y)
-                    val action = FocusMeteringAction.Builder(
-                        point, FocusMeteringAction.FLAG_AF or FocusMeteringAction.FLAG_AE
-                    ).setAutoCancelDuration(3, TimeUnit.SECONDS).build()
+                    val action = FocusMeteringAction.Builder(point, FocusMeteringAction.FLAG_AF or FocusMeteringAction.FLAG_AE)
+                        .setAutoCancelDuration(3, TimeUnit.SECONDS).build()
                     camera?.cameraControl?.startFocusAndMetering(action)
                 }
                 true
             }
         }
-        framingOverlay = FramingOverlay(this)
+        framingOverlay = FramingOverlay(this).apply { alpha = 0.68f }
         previewFrame.addView(previewView, FrameLayout.LayoutParams(-1, -1))
         previewFrame.addView(framingOverlay, FrameLayout.LayoutParams(-1, -1))
-        root.addView(previewFrame, LinearLayout.LayoutParams(-1, 0, 1f))
+        column.addView(previewFrame, LinearLayout.LayoutParams(-1, 0, 1f))
 
-        val controls = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-            setPadding(12, 8, 12, 18)
+        val topBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(18), dp(8), dp(14), dp(8)); background = pillBackground(0xCC101418.toInt(), 26f)
         }
-        zoomLabel = TextView(this).apply {
-            text = "1x"; textSize = 15f; setTextColor(-1); gravity = Gravity.CENTER
-        }
-        controls.addView(zoomLabel)
-
-        val zoomRow = LinearLayout(this).apply { gravity = Gravity.CENTER }
-        listOf(1f, 2f, 3f).forEach { factor ->
-            zoomRow.addView(Button(this).apply {
-                text = "${factor.toInt()}x"
-                setOnClickListener { selectedZoom = factor; setZoom(factor) }
-            }, LinearLayout.LayoutParams(0, 48, 1f).apply { setMargins(4, 5, 4, 5) })
-        }
-        controls.addView(zoomRow)
-
-        val modeRow = LinearLayout(this).apply { gravity = Gravity.CENTER }
-        portraitButton = Button(this).apply {
-            text = "Portrait: OFF"
-            setOnClickListener {
-                if (!bokehAvailable) {
-                    toast("এই ফোনের CameraX Bokeh extension পাওয়া যায়নি; Portrait blur চালু করা যাচ্ছে না।")
-                } else {
-                    portraitEnabled = !portraitEnabled
-                    bindCamera()
-                }
-            }
-        }
-        guideButton = Button(this).apply {
-            text = "Framing: Head"
-            setOnClickListener {
-                framingMode = (framingMode + 1) % 3
-                framingOverlay.mode = framingMode
-                text = when (framingMode) {
-                    0 -> "Framing: Head"
-                    1 -> "Framing: Half"
-                    else -> "Framing: Full"
-                }
-            }
-        }
-        modeRow.addView(portraitButton, LinearLayout.LayoutParams(0, 48, 1f))
-        modeRow.addView(guideButton, LinearLayout.LayoutParams(0, 48, 1f))
-        controls.addView(modeRow)
-
-        val actionRow = LinearLayout(this).apply { gravity = Gravity.CENTER }
-        val flashButton = Button(this).apply {
-            text = "Torch off"
+        topBar.addView(TextView(this).apply {
+            text = "NATURAL CAMERA"; textSize = 13f; letterSpacing = 0.12f
+            setTextColor(0xFFF4F6F8.toInt()); typeface = android.graphics.Typeface.DEFAULT_BOLD
+        }, LinearLayout.LayoutParams(0, dp(42), 1f))
+        val flashButton = TextView(this).apply {
+            text = "⚡ OFF"; textSize = 12f; gravity = Gravity.CENTER; setTextColor(-1)
+            background = pillBackground(0xFF30383F.toInt()); setPadding(dp(12), 0, dp(12), 0)
             setOnClickListener {
                 flashEnabled = !flashEnabled
                 camera?.cameraControl?.enableTorch(flashEnabled)
-                text = if (flashEnabled) "Torch on" else "Torch off"
+                text = if (flashEnabled) "⚡ ON" else "⚡ OFF"
+                setTextColor(if (flashEnabled) 0xFF8EF0B0.toInt() else -1)
             }
         }
+        topBar.addView(flashButton, LinearLayout.LayoutParams(dp(78), dp(40)))
+        previewFrame.addView(topBar, FrameLayout.LayoutParams(-1, dp(56), Gravity.TOP).apply {
+            setMargins(dp(14), dp(14), dp(14), 0)
+        })
+
+        val bottom = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
+            setPadding(dp(18), dp(13), dp(18), dp(18))
+            background = android.graphics.drawable.GradientDrawable(
+                android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(0xFF151C20.toInt(), 0xFF080B0D.toInt())
+            ).apply { cornerRadii = floatArrayOf(dp(24).toFloat(),dp(24).toFloat(),dp(24).toFloat(),dp(24).toFloat(),0f,0f,0f,0f) }
+        }
+        bottom.addView(TextView(this).apply {
+            text = "ZOOM"; textSize = 10f; letterSpacing = 0.18f
+            setTextColor(0xFF9AA6AE.toInt()); gravity = Gravity.CENTER
+        }, LinearLayout.LayoutParams(-1, dp(18)))
+
+        val zoomRow = LinearLayout(this).apply { gravity = Gravity.CENTER; setPadding(0, dp(5), 0, dp(11)) }
+        val zoomButtons = mutableListOf<TextView>()
+        listOf(1f, 2f, 3f).forEach { factor ->
+            val chip = TextView(this).apply {
+                text = "${factor.toInt()}x"; textSize = 15f; gravity = Gravity.CENTER
+                typeface = android.graphics.Typeface.DEFAULT_BOLD
+                setTextColor(if (factor == 1f) 0xFF07110B.toInt() else -1)
+                background = pillBackground(if (factor == 1f) 0xFF8EF0B0.toInt() else 0xFF293239.toInt(), 18f)
+                setOnClickListener {
+                    selectedZoom = factor; setZoom(factor)
+                    zoomButtons.forEachIndexed { index, item ->
+                        val active = index == factor.toInt() - 1
+                        item.setTextColor(if (active) 0xFF07110B.toInt() else -1)
+                        item.background = pillBackground(if (active) 0xFF8EF0B0.toInt() else 0xFF293239.toInt(), 18f)
+                    }
+                }
+            }
+            zoomButtons.add(chip)
+            zoomRow.addView(chip, LinearLayout.LayoutParams(0, dp(44), 1f).apply { setMargins(dp(5),0,dp(5),0) })
+        }
+        bottom.addView(zoomRow)
+
+        val modeRow = LinearLayout(this).apply { gravity = Gravity.CENTER; setPadding(0, 0, 0, dp(10)) }
+        portraitButton = TextView(this).apply {
+            text = "PORTRAIT · OFF"; textSize = 11f; gravity = Gravity.CENTER; setTextColor(-1)
+            background = pillBackground(0xFF293239.toInt(), 18f)
+            setOnClickListener {
+                if (!bokehAvailable) toast("এই ফোনে CameraX Bokeh extension পাওয়া যায়নি।")
+                else { portraitEnabled = !portraitEnabled; bindCamera() }
+            }
+        }
+        guideButton = TextView(this).apply {
+            text = "FRAME · HEAD"; textSize = 11f; gravity = Gravity.CENTER; setTextColor(-1)
+            background = pillBackground(0xFF293239.toInt(), 18f)
+            setOnClickListener {
+                framingMode = (framingMode + 1) % 3
+                framingOverlay.mode = framingMode
+                text = when (framingMode) { 0 -> "FRAME · HEAD"; 1 -> "FRAME · HALF"; else -> "FRAME · FULL" }
+            }
+        }
+        modeRow.addView(portraitButton, LinearLayout.LayoutParams(0, dp(42), 1f).apply { setMargins(dp(4),0,dp(4),0) })
+        modeRow.addView(guideButton, LinearLayout.LayoutParams(0, dp(42), 1f).apply { setMargins(dp(4),0,dp(4),0) })
+        bottom.addView(modeRow)
+
+        val shutterRow = LinearLayout(this).apply { gravity = Gravity.CENTER }
+        shutterRow.addView(TextView(this), LinearLayout.LayoutParams(0, dp(68), 1f))
         captureButton = Button(this).apply {
-            text = "TAKE PHOTO"; textSize = 15f
+            text = "●"; textSize = 27f; isAllCaps = false; setTextColor(0xFF08110B.toInt())
+            background = android.graphics.drawable.GradientDrawable().apply {
+                shape = android.graphics.drawable.GradientDrawable.OVAL
+                setColor(0xFF8EF0B0.toInt()); setStroke(dp(5), 0xFF34483D.toInt())
+            }
             setOnClickListener { capturePhoto() }
         }
-        actionRow.addView(flashButton, LinearLayout.LayoutParams(0, 54, 1f))
-        actionRow.addView(captureButton, LinearLayout.LayoutParams(0, 54, 2f))
-        controls.addView(actionRow)
-        root.addView(controls)
+        shutterRow.addView(captureButton, LinearLayout.LayoutParams(dp(70), dp(70)))
+        shutterRow.addView(TextView(this).apply {
+            text = "MAIN CAMERA"; textSize = 9f; letterSpacing = 0.08f
+            gravity = Gravity.CENTER; setTextColor(0xFF9AA6AE.toInt())
+        }, LinearLayout.LayoutParams(0, dp(68), 1f))
+        bottom.addView(shutterRow)
+        column.addView(bottom, LinearLayout.LayoutParams(-1, -2))
+        root.addView(column, FrameLayout.LayoutParams(-1, -1))
         setContentView(root)
     }
 
@@ -179,11 +215,11 @@ class MainActivity : ComponentActivity() {
                         bokehAvailable = extensionsManager!!.isExtensionAvailable(
                             baseSelector, ExtensionMode.BOKEH
                         )
-                        portraitButton.text = if (bokehAvailable) "Portrait: OFF" else "Portrait unavailable"
+                        portraitButton.text = if (bokehAvailable) "PORTRAIT · OFF" else "PORTRAIT · N/A"
                         bindCamera()
                     } catch (e: Exception) {
                         bokehAvailable = false
-                        portraitButton.text = "Portrait unavailable"
+                        portraitButton.text = "PORTRAIT · N/A"
                         bindCamera()
                     }
                 }, ContextCompat.getMainExecutor(this))
@@ -220,22 +256,20 @@ class MainActivity : ComponentActivity() {
         // Ask the camera HAL for quality-oriented denoise and edge processing.
         // Unsupported keys/modes may be ignored by individual camera vendors.
         try {
-            Camera2Interop.Extender(captureBuilder)
-                .setCaptureRequestOption(
-                    CaptureRequest.NOISE_REDUCTION_MODE,
-                    CaptureRequest.NOISE_REDUCTION_MODE_HIGH_QUALITY
-                )
-                .setCaptureRequestOption(
-                    CaptureRequest.EDGE_MODE,
-                    CaptureRequest.EDGE_MODE_HIGH_QUALITY
-                )
-        } catch (_: Exception) { /* retain CameraX defaults */ }
+            val interop = Camera2Interop.Extender(captureBuilder)
+            // Let Samsung's camera HAL/ISP render the JPEG; request quality modes.
+            interop.setCaptureRequestOption(CaptureRequest.NOISE_REDUCTION_MODE, CaptureRequest.NOISE_REDUCTION_MODE_HIGH_QUALITY)
+            interop.setCaptureRequestOption(CaptureRequest.EDGE_MODE, CaptureRequest.EDGE_MODE_HIGH_QUALITY)
+            interop.setCaptureRequestOption(CaptureRequest.HOT_PIXEL_MODE, CaptureRequest.HOT_PIXEL_MODE_HIGH_QUALITY)
+            interop.setCaptureRequestOption(CaptureRequest.SHADING_MODE, CaptureRequest.SHADING_MODE_HIGH_QUALITY)
+            interop.setCaptureRequestOption(CaptureRequest.COLOR_CORRECTION_ABERRATION_MODE, CaptureRequest.COLOR_CORRECTION_ABERRATION_MODE_HIGH_QUALITY)
+        } catch (_: Exception) { /* unsupported vendor controls retain HAL defaults */ }
         imageCapture = captureBuilder.build()
 
         try {
             cameraProvider.unbindAll()
             camera = cameraProvider.bindToLifecycle(this, selector, preview, imageCapture)
-            portraitButton.text = if (portraitEnabled) "Portrait: ON" else "Portrait: OFF"
+            portraitButton.text = if (portraitEnabled) "PORTRAIT · ON" else "PORTRAIT · OFF"
             setZoom(selectedZoom)
         } catch (e: Exception) {
             if (portraitEnabled) {

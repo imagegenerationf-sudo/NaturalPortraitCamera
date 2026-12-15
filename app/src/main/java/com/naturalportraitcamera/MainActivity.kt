@@ -280,8 +280,8 @@ class MainActivity : ComponentActivity() {
         }
         imageCapture.targetRotation = previewView.display?.rotation ?: windowManager.defaultDisplay.rotation
 
-        // Three JPEG frames use the Samsung ISP output; RAW capture is not required.
-        captureBurstFrames(3, mutableListOf()) { frames ->
+        // Use one untouched OEM-ISP JPEG as the detail-preserving baseline.\n        // Weak integer-shift JPEG averaging caused softness/ghosting and is intentionally disabled.
+        captureBurstFrames(1, mutableListOf()) { frames ->
             try {
                 if (frames.isEmpty()) throw IllegalStateException("No camera frame received")
                 val fused = if (frames.size >= 2) BurstFusion.fuse(frames) else null
@@ -314,7 +314,7 @@ class MainActivity : ComponentActivity() {
                     }
                 } else runOnUiThread {
                     captureButton.isEnabled = true
-                    toast(if (frames.size >= 2) "3-frame photo saved" else "Photo saved")
+                    toast("Photo saved")
                 }
             } catch (e: Exception) {
                 runOnUiThread {

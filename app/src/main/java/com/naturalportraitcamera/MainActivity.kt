@@ -364,9 +364,9 @@ class MainActivity : ComponentActivity() {
                 ExifInterface.ORIENTATION_FLIP_VERTICAL -> matrix.preScale(1f, -1f)
             }
             val upright = if (matrix.isIdentity) source else Bitmap.createBitmap(source, 0, 0, source.width, source.height, matrix, true)
-            val scale = minOf(1f, 1280f / upright.width, 1280f / upright.height)
+            val scale = minOf(1f, 1920f / upright.width, 1920f / upright.height)
             val work = if (scale < 1f) Bitmap.createScaledBitmap(upright, (upright.width * scale).toInt().coerceAtLeast(1), (upright.height * scale).toInt().coerceAtLeast(1), true) else upright
-            segmenter.process(InputImage.fromBitmap(work, 0)).addOnSuccessListener { mask ->
+            segmenter.process(InputImage.fromBitmap(work, 0)).addOnSuccessListener(cameraExecutor) { mask ->
                 try {
                     val buf = mask.buffer
                     buf.rewind()
@@ -385,8 +385,8 @@ class MainActivity : ComponentActivity() {
                     val cleanSource = upright
 
                     // Three box-blur passes approximate a smoother Gaussian blur.
-                    // Work at a bounded resolution to avoid excessive memory use on 16MP captures.
-                    val blurScale = minOf(1f, 1600f / upright.width, 1600f / upright.height)
+                    // Retain more background detail at a bounded working size for 16MP captures.
+                    val blurScale = minOf(1f, 2048f / upright.width, 2048f / upright.height)
                     val blurWidth = (upright.width * blurScale).toInt().coerceAtLeast(1)
                     val blurHeight = (upright.height * blurScale).toInt().coerceAtLeast(1)
                     val blurInput = Bitmap.createScaledBitmap(cleanSource, blurWidth, blurHeight, true)
@@ -414,7 +414,16 @@ class MainActivity : ComponentActivity() {
                     canvas.drawBitmap(fullMask, 0f, 0f, maskPaint)
                     maskPaint.xfermode = null
                     canvas.restoreToCount(layer)
-                    contentResolver.openOutputStream(uri, "w")?.use { output.compress(Bitmap.CompressFormat.JPEG, 100, it) } ?: throw IllegalStateException("Cannot write image")
+                    val written = contentResolver.openOutputStream(uri, "w")?.use { output.compress(Bitmap.CompressFormat.JPEG, 100, it) } ?: false
+                    if (!written) throw IllegalStateException("Cannot encode portrait JPEG")
+                    // The bitmap has already been rotated upright; retaining the old EXIF
+                    // rotation would make gallery apps rotate the finished portrait twice.
+                    contentResolver.openFileDescriptor(uri, "rw")?.use { descriptor ->
+                        ExifInterface(descriptor.fileDescriptor).apply {
+                            setAttribute(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL.toString())
+                            saveAttributes()
+                        }
+                    }
                     output.recycle(); blurred.recycle(); fullMask.recycle(); smallMask.recycle()
                     if (blurInput !== blurPass && !blurInput.isRecycled) blurInput.recycle()
                     if (work !== upright && !work.isRecycled) work.recycle()
@@ -422,7 +431,7 @@ class MainActivity : ComponentActivity() {
                     if (!source.isRecycled) source.recycle()
                     done(true)
                 } catch (_: Exception) { done(false) }
-            }.addOnFailureListener { done(false) }
+            }.addOnFailureListener(cameraExecutor) { done(false) }
         } catch (_: Exception) { done(false) }
     }
 
